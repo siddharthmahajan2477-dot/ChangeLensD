@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { kvs } from '@forge/kvs';
 
@@ -15,8 +16,13 @@ export async function isolated(context) {
 }
 export function isolatedStore(context) {
   const { prefix } = isolatedKeys(context);
+  const scope = prefix + (context.extension.issue?.id ?? 'project') + ':';
   return {
-    get: key => kvs.get(prefix + key),
-    set: (key, value, options = {}) => kvs.set(prefix + key, value, { ttl, ...options })
+    get: key => kvs.get(scope + key),
+    set: (key, value, options = {}) => kvs.set(scope + key, value, { ttl, ...options })
   };
 }
+
+const session = new AsyncLocalStorage();
+export const inStorageSession = (store,run) => session.run(store,run);
+export const currentCrmStorage = () => session.getStore() ?? kvs;

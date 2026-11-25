@@ -1,27 +1,19 @@
-import { createHash, randomInt } from 'node:crypto';
+import { acquireLease } from './storage-lease.js';
+import { createHash } from 'node:crypto';
 import { kvs } from '@forge/kvs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const ttl = { unit: 'MINUTES', value: 10 };
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-
 export class WriteWindowFull extends Error {}
 
 // Serialize the three counters in one installation. An abandoned lease expires.
-export async function reserveWrite(context) {
+export async function reserveWrite(context, operationId) {
   const lock = 'cl-write-window:lease';
   const started = Date.now();
-  let acquired = false;
-  for (let attempt = 0; attempt < 4 && !acquired; attempt++) {
-    try {
-      await kvs.set(lock, true, { keyPolicy: 'FAIL_IF_EXISTS', ttl });
-      acquired = true;
-    } catch {
-      if (attempt < 3) await pause(randomInt(12, 40));
-    }
-  }
-  if (!acquired) throw Error('Request unavailable.');
+  await acquireLease(lock);
+  const reservation = 'cl-write-reservation:' + operationId;
   try {
+    if (await kvs.get(reservation)) return;
     const scopes = [
       ['account:' + digest(context.accountId), 60],
       ['project:' + context.extension.project.id, 240],
@@ -40,7 +32,7 @@ export async function reserveWrite(context) {
       transaction.set(head, (cursor + 1) % capacity, undefined, { ttl });
     }));
     if (Date.now() - started > 30000) throw Error('Request unavailable.');
-    await transaction.execute();
+    await transaction.set(reservation,true,undefined,{ttl}).execute();
   } finally {
     if (Date.now() - started < 60000) await kvs.delete(lock);
   }

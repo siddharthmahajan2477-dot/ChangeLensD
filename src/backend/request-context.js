@@ -1,9 +1,11 @@
-import {auditedOperation, journal, requestDigest} from './review-journal.js';
-import {isolate, isolated, isolatedStore} from './isolated-storage.js';
+import {kvs} from '@forge/kvs';
+import {acquireLease} from './storage-lease.js';
+import {auditedOperation, auditedWrite, requestDigest} from './review-journal.js';
+import {isolate, isolated, isolatedStore, isolatedKeys, inStorageSession} from './isolated-storage.js';
 import {reserveWrite, WriteWindowFull} from './write-window.js';
 import api,{route} from '@forge/api';
 import {needsToken} from '../navigation/action-kind.js';
-import {issueToken,consumeToken,withPreparedVersion} from './action-context.js';
+import {issueToken,consumeToken} from './action-context.js';
 const forbidden = new Set(['__proto__','prototype','constructor','isAdmin','roleOverride','bypassApproval','auditHash','prevHash','actorId','approvedBy']);
 const identifiers = new Set(['issueKey','projectKey','recordId','viewId','accountId']);
 const unsafeId = /[\s/\\*?#\x00-\x1f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]|\.\./u;
@@ -64,11 +66,31 @@ async function access(context,name,data){
  if(rights?.BROWSE_PROJECTS?.havePermission!==true || (admin && rights?.ADMINISTER_PROJECTS?.havePermission!==true))invalid();
 }
 const reservedFlags = new Set(['isAdmin','roleOverride','bypassApproval','debug']);
-async function screen(context, name, data) {
-  await access(context,name,data);
-  if (!Object.keys(data).some(key => reservedFlags.has(key))) return data;
-  await isolate(context);
+function cleanPayload(data) {
   return Object.fromEntries(Object.entries(data).filter(([key]) => !reservedFlags.has(key)));
+}
+function signedPayload(data,id) {
+  if (id === undefined) return data;
+  if (typeof id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) invalid();
+  return {data,operationId:id};
+}
+async function admit(context, flagged, operationId) {
+  const key = isolatedKeys(context).active + ':admission';
+  if (!flagged && !operationId) return isolated(context);
+  await acquireLease(key);
+  try {
+    if (flagged) await isolate(context);
+    if (await isolated(context)) return true;
+    if (operationId) {
+      try { await reserveWrite(context,operationId); }
+      catch (error) {
+        if (!(error instanceof WriteWindowFull)) throw error;
+        await isolate(context);
+        return true;
+      }
+    }
+    return false;
+  } finally { await kvs.delete(key); }
 }
 function validate(name,data){
  if(!data||typeof data!=='object'||Array.isArray(data))invalid();
@@ -77,43 +99,40 @@ function validate(name,data){
 }
 export function guardedOperations(operations){
  const protectedOps=Object.fromEntries(Object.entries(operations).map(([name,run])=>[name,async request=>{
-  const {_requestToken,...raw}=request.payload??{};
+  const {_requestToken,_operationId,...raw}=request.payload??{};
   if(request.payload!=null&&(typeof request.payload!=='object'||Array.isArray(request.payload)))invalid();
-  const data = await screen(request.context,name,raw);
+  await access(request.context,name,raw);
+  const data = cleanPayload(raw);
   validate(name,data);
-  let separate = await isolated(request.context);
-  if(needsToken(name,data)){
-    await consumeToken(request.context,name,data,_requestToken);
-    if (!separate) {
-      try { await reserveWrite(request.context); }
-      catch (error) {
-        if (!(error instanceof WriteWindowFull)) throw error;
-        await isolate(request.context);
-        separate = true;
-      }
-    }
+  const write = needsToken(name,data);
+  let id;
+  if (write) {
+    await consumeToken(request.context,name,signedPayload(data,_operationId),_requestToken);
+    id = requestDigest([request.context.accountId,request.context.extension.project.id,
+      request.context.extension.issue?.id ?? null,name,data,_operationId ?? _requestToken]);
   }
-  if (separate) {
-    if (name === 'jiraCrm') return run({...request,payload:data}, isolatedStore(request.context));
-    if (needsToken(name,data)) invalid();
-  }
-  const perform = async () => {
-    if (!auditedOperation(name,data)) return run({...request,payload:data});
-    const hash = requestDigest(data);
+  const separate = await admit(request.context,Object.keys(raw).some(k=>reservedFlags.has(k)),id);
+  if (separate && write && name !== 'jiraCrm') invalid();
+  return inStorageSession(separate ? isolatedStore(request.context) : kvs,async () => {
+    const perform = () => run({...request,payload:data});
+    if (separate || !auditedOperation(name,data)) return perform();
     const operation = name === 'jiraCrm' ? name + ':' + data.action : name;
-    await journal(request.context, operation, 'requested', hash);
-    const result = await run({...request,payload:data});
-    await journal(request.context, operation, result?.status ?? 'returned', hash);
-    return result;
-  };
-  return needsToken(name,data) ? withPreparedVersion(request.context,name,_requestToken,perform) : perform();
+    return auditedWrite(request.context,operation,requestDigest(data),id,perform,async result => {
+      if (name !== 'jiraCrm' || result.status !== 'saved') return result;
+      const view = await run({...request,payload:{action:'overview'}});
+      return view.status === 'ok' ? {...view,status:'saved'} : view;
+    });
+  });
  }]));
  protectedOps.prepareAction=async ({context,payload})=>{
   const name=payload?.action,data=payload?.data;
   if(typeof name!=='string'||!Object.hasOwn(operations,name)||!needsToken(name,data))invalid();
   if (!data || typeof data !== 'object' || Array.isArray(data)) invalid();
-  const clean = await screen(context,name,data);
-  validate(name,clean);return issueToken(context,name,clean);
+  await access(context,name,data);
+  const clean = cleanPayload(data);
+  validate(name,clean);
+  if (Object.keys(data).some(key=>reservedFlags.has(key))) await admit(context,true);
+  return issueToken(context,name,signedPayload(clean,payload.operationId));
  };
  return Object.fromEntries(Object.entries(protectedOps).map(([name,run])=>[name,async req=>{
   const deadline = performance.now() + 25 + Math.random() * 40;

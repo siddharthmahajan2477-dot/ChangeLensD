@@ -1,4 +1,6 @@
-import {permitsIntake, saveIntakeGrant} from '../backend/project-grant.js';
+import {acquireLease} from '../backend/storage-lease.js';
+import {kvs} from '@forge/kvs';
+import {permitsIntake, prepareIntakeGrant, saveIntakeGrant} from '../backend/project-grant.js';
 import api, { route } from '@forge/api';
 import { processCreatedIssue, validateConfig, stableReceipt } from './core.js';
 const headers = { Accept: 'application/json' };
@@ -37,10 +39,15 @@ export async function saveIntakeConfig({ payload, context }) {
   const projectId = context?.extension?.project?.id;
   if (typeof projectId !== 'string' || !/^\d{1,20}$/.test(projectId)) throw new Error('Open this page from a Jira project.');
   const rule = validateConfig(payload);
-  const response = await api.asUser().requestJira(route`/rest/api/3/project/${projectId}/properties/changelens-intake-event-v1`, { method: 'PUT', headers: jsonHeaders, body: JSON.stringify(rule) });
-  if (!response.ok) return { status: 'rejected', message: `Jira rejected intake configuration (HTTP ${response.status}). Project administrator permission may be required.` };
-  await saveIntakeGrant(projectId, rule);
-  return { status: 'saved' };
+  const lease = 'cl-system:intake:' + projectId + ':writer';
+  await acquireLease(lease);
+  try {
+    await prepareIntakeGrant(projectId, rule);
+    const response = await api.asUser().requestJira(route`/rest/api/3/project/${projectId}/properties/changelens-intake-event-v1`, { method: 'PUT', headers: jsonHeaders, body: JSON.stringify(rule) });
+    if (!response.ok) return { status: 'rejected', message: `Jira rejected intake configuration (HTTP ${response.status}). Project administrator permission may be required.` };
+    await saveIntakeGrant(projectId, rule);
+    return { status: 'saved' };
+  } finally { await kvs.delete(lease); }
 }
 export async function getIntakeConfig({ context }) {
   const projectId = context?.extension?.project?.id;

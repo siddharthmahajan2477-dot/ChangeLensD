@@ -1,3 +1,4 @@
+import {currentCrmStorage} from '../backend/isolated-storage.js';
 import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
 import { randomUUID } from 'node:crypto';
@@ -50,9 +51,24 @@ async function ownerFor(accountId) {
   return { accountId, displayName: user.displayName.slice(0, 160) };
 }
 
-export async function jiraCrm(request, storage = kvs) {
+export async function jiraCrm(request, storage = currentCrmStorage()) {
   return crmResolve(request, {
-    access: accessFor, ...crmStore(storage), issue, owner: ownerFor,
+    ...crmStore(storage), issue, owner: ownerFor,
+    access: async context => {
+      const access = await accessFor(context);
+      if (storage !== kvs) {
+        const key = 'cl-crm:' + access.projectId;
+        if (await storage.get(key) == null) {
+          const snapshot = await crmStore(kvs).load(access.projectId);
+          if (!snapshot.enabled) snapshot.accounts = [];
+          if (access.issue) snapshot.accounts = snapshot.accounts.filter(account =>
+            account.links.some(link => link.issueId === access.issue.id));
+          try { await storage.set(key,snapshot,{keyPolicy:'FAIL_IF_EXISTS'}); }
+          catch (error) { if (await storage.get(key) == null) throw error; }
+        }
+      }
+      return access;
+    },
     id: randomUUID, now: () => new Date().toISOString(),
     ensureIssueEdit: async (id, projectId) => {
       const result = await jira(route`/rest/api/3/mypermissions?projectId=${projectId}&issueId=${id}&permissions=EDIT_ISSUES`);

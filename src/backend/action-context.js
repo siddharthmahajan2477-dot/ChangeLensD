@@ -14,32 +14,8 @@ async function signature(context,action,data,id,expires){
  const subject=[context.accountId,context.extension.project.id,context.extension.issue?.id??null,action,digest,id,expires];
  return createHmac('sha256',await secret()).update(JSON.stringify(subject)).digest();
 }
-const initialVersion = '0000000000000000';
-const versionTtl = {unit:'MINUTES',value:10};
-function versionKey(context, action) {
- const project = context.extension.project.id;
- const issue = context.extension.issue?.id ?? '';
- return 'cl-write-version:' + createHash('sha256').update(JSON.stringify([project,issue,action])).digest('hex');
-}
-
-// Compare and claim under one KVS lease. Keep it until the handler settles.
-export async function withPreparedVersion(context, action, token, run) {
- const key = versionKey(context, action);
- const lock = key + ':lease';
- const expected = token.slice(24,40);
- await kvs.set(lock, true, {keyPolicy:'FAIL_IF_EXISTS', ttl:versionTtl});
- try {
-   const current = await kvs.get(key) ?? initialVersion;
-   if (expected !== current) throw Error('Request changed.');
-   await kvs.set(key, randomBytes(8).toString('hex'), {ttl:versionTtl});
-   return await run();
- } finally {
-   await kvs.delete(lock);
- }
-}
 export async function issueToken(context,action,data){
- const version = await kvs.get(versionKey(context,action)) ?? initialVersion;
- const id=randomBytes(12).toString('hex') + version,expires=Date.now()+45000;
+ const id=randomBytes(20).toString('hex'),expires=Date.now()+45000;
  return [id,expires,(await signature(context,action,data,id,expires)).toString('hex')].join('.');
 }
 export async function consumeToken(context,action,data,token){
