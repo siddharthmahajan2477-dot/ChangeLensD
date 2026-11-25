@@ -1,0 +1,108 @@
+const slug = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
+const sha = /^[a-f\d]{40}$/i;
+const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
+const ref = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,149}$/;
+const field = (value, pattern, label) => {
+  if (typeof value !== 'string' || !pattern.test(value.trim())) throw new Error(`Enter a valid ${label}.`);
+  return value.trim();
+};
+export const canonicalUuid = value => typeof value === 'string' && uuid.test(value.replace(/^\{(.*)\}$/, '$1'))
+  ? value.replace(/^\{(.*)\}$/, '$1').toLowerCase() : null;
+
+export function validateReleasePolicy(value) {
+  const label = /^[^\r\n\u0000-\u001f]{1,100}$/;
+  const repoUuid = canonicalUuid(value?.repoUuid);
+  const minTests = Number(value?.minTests);
+  const maxAgeHours = Number(value?.maxAgeHours);
+  if (!repoUuid || !Number.isSafeInteger(minTests) || minTests < 1 || minTests > 100000 ||
+      !Number.isSafeInteger(maxAgeHours) || maxAgeHours < 1 || maxAgeHours > 168) {
+    throw new Error('Enter the repository UUID, at least one passing test, and an evidence age limit of 1–168 hours.');
+  }
+  const branch = field(value.branch, ref, 'Bitbucket branch');
+  if (branch.includes('..') || branch.endsWith('/') || branch.includes('//')) throw new Error('Enter a valid Bitbucket branch.');
+  const pactMode = value.pactMode ?? 'off';
+  if (!['off', 'advisory', 'required'].includes(pactMode)) throw new Error('Choose a supported Pact compatibility mode.');
+  const passportEnabled = value.passportEnabled === true;
+  const trust = passportEnabled ? {
+    buildKey: validatePublicKey(value.buildKey),
+    deploymentKey: validatePublicKey(value.deploymentKey),
+    rolloutKey: validatePublicKey(value.rolloutKey)
+  } : null;
+  if (trust && new Set(Object.values(trust)).size !== 3) throw new Error('Use separate signing keys for build, deployment and rollout.');
+  return {
+    workspace: field(value.workspace, slug, 'workspace slug'),
+    repository: field(value.repository, slug, 'repository slug'),
+    repoUuid, branch, minTests, maxAgeHours,
+    environment: field(value.environment, label, 'release environment'),
+    selector: field(value.selector, label, 'custom pipeline name'),
+    stepName: field(value.stepName, label, 'pipeline step name'),
+    configSource: field(value.configSource, /^[a-zA-Z][a-zA-Z0-9_-]{0,59}$/, 'Bitbucket repository configuration source'),
+    requireConsumerReview: value.requireConsumerReview === true,
+    pactMode, pactEnvironment: pactMode === 'off' ? '' : field(value.pactEnvironment, label, 'Pact environment name'),
+    passportEnabled, ...(trust ?? {})
+  };
+}
+
+export function validateReleaseTarget(value) {
+  const runId = canonicalUuid(value?.runId);
+  const stepId = canonicalUuid(value?.stepId);
+  if (!runId || !stepId) throw new Error('Enter the Bitbucket pipeline and step UUIDs.');
+  return { commit: field(value.commit, sha, 'full commit SHA').toLowerCase(), runId, stepId };
+}
+
+export function assessPipeline({ policy, target, branch, run, step, report, now }) {
+  const reasons = [];
+  let failed = false;
+  const add = (problem, definite = false) => { reasons.push(problem); failed ||= definite; };
+  const hash = branch?.target?.hash;
+  const head = typeof hash === 'string' ? hash.toLowerCase() : null;
+  if (branch?.name !== policy.branch || typeof head !== 'string' || !sha.test(head)) add('The configured branch head is unavailable.');
+  else if (head !== target.commit) add('The branch moved. Set a new release target and collect fresh test evidence.', true);
+  if (canonicalUuid(run?.uuid) !== target.runId || canonicalUuid(run?.repository?.uuid) !== policy.repoUuid) {
+    add('The pipeline identity or repository could not be verified.');
+  } else {
+    const commit = run.target?.commit?.hash;
+    if (typeof commit !== 'string' || !sha.test(commit)) add('Bitbucket did not return the pipeline commit.');
+    else if (commit.toLowerCase() !== target.commit) add('The pipeline ran against a different commit.', true);
+    if (run.target?.selector?.type !== 'custom' || run.target?.selector?.pattern !== policy.selector) {
+      add('The run did not identify the custom pipeline configured for this environment.', true);
+    }
+    const sources = run.configuration_sources;
+    if (!Array.isArray(sources) || sources.length !== 1 || sources[0]?.source !== policy.configSource ||
+        typeof sources[0]?.uri !== 'string' || !/(?:^|\/)bitbucket-pipelines\.yml$/.test(sources[0].uri) ||
+        /on[ _-]?demand|inline/i.test(sources[0].source)) {
+      add('The run could not be tied to the repository pipeline configuration.');
+    }
+    if (run.state?.name !== 'COMPLETED') add('The pipeline has not completed.');
+    else if (run.state?.result?.name !== 'SUCCESSFUL') add('The completed pipeline was not successful.', true);
+  }
+  if (canonicalUuid(step?.uuid) !== target.stepId || typeof step?.name !== 'string') {
+    add('Bitbucket did not identify the configured test step.');
+  } else {
+    if (step.name !== policy.stepName) add('The selected step does not match the policy test step.', true);
+    if (step.state?.name !== 'COMPLETED') add('The test step has not completed.');
+    else if (step.state?.result?.name !== 'SUCCESSFUL') add('The completed test step was not successful.', true);
+  }
+  const at = Date.parse(step?.completed_on);
+  if (!Number.isFinite(at) || !Number.isFinite(now) || at > now) add('The test completion time is unavailable or invalid.');
+  else if (now - at > policy.maxAgeHours * 3600000) add('The test evidence has expired.', true);
+  const counts = { total: report?.number_of_test_cases, failed: report?.number_of_failed_test_cases,
+    passed: report?.number_of_successful_test_cases };
+  const validCounts = Object.values(counts).every(value => Number.isSafeInteger(value) && value >= 0) &&
+    counts.passed + counts.failed <= counts.total;
+  if (!validCounts) {
+    add('Bitbucket did not return valid test counts.');
+  } else if (counts.failed > 0 || counts.passed < policy.minTests) {
+    add('Tests failed or too few tests passed for this policy.', true);
+  }
+  return { status: failed ? 'blocked' : reasons.length ? 'unknown' : 'ready', reasons,
+    counts: validCounts ? counts : null,
+    completedAt: Number.isFinite(at) ? new Date(at).toISOString() : null,
+    buildNumber: Number.isSafeInteger(run?.build_number) && run.build_number > 0 ? run.build_number : null };
+}
+
+export function canApproveRelease({ state, priorApproval, approvers, actor, targetAuthor }) {
+  return state === 'ready' && !priorApproval && Boolean(actor) && actor !== targetAuthor && approvers.includes(actor);
+}
+import { validatePublicKey } from './signed-evidence.js';
+

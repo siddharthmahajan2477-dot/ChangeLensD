@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-24T06:49:34.786Z",
+  "title": "Design System: ChangeLens",
+  "extensions": {
+    "breakpoints": [
+      {
+        "name": "narrow Jira panel",
+        "value": "620px"
+      }
+    ]
+  },
+  "components": [],
+  "narrative": {
+    "overview": "A compact Jira workspace with warm neutral surfaces, restrained category accents and labeled relationships. The directory and selected detail keep the next relevant action close.",
+    "keyCharacteristics": [
+      "Compact system typography",
+      "Labeled status, category and relationship cues",
+      "Flat surfaces and thin dividers"
+    ],
+    "rules": [
+      {
+        "name": "Readable state",
+        "body": "Show category, relationship and status meaning in text alongside the visual cue.",
+        "section": "colors"
+      }
+    ]
+  }
+}

@@ -1,0 +1,5 @@
+:root{font:14px Arial,sans-serif;color:#172b4d}main{max-width:760px;padding:12px}p{line-height:1.5}form{display:grid;gap:12px}label{display:grid;gap:5px;font-weight:600}input,select,textarea{font:inherit;border:1px solid #8590a2;border-radius:4px;padding:8px}textarea{min-height:70px}button{width:max-content;border:0;border-radius:4px;padding:9px 12px;background:#0c66e4;color:white;font-weight:bold;cursor:pointer}button:disabled{background:#8590a2}ul{list-style:none;padding:0}li{border-top:1px solid #dcdfe4;padding:12px 0}pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
+.check-row{display:grid;gap:8px;border:1px solid #dcdfe4;border-radius:4px;padding:12px;margin:8px 0}.check-row button{background:#44546f}hr{border:0;border-top:1px solid #dcdfe4;margin:24px 0}
+.issue-link{color:#0c66e4;background:none;padding:0;text-decoration:underline;text-align:left}
+.confluence-storage-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.release-readiness [hidden]{display:none!important}

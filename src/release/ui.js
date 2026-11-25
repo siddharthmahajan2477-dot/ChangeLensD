@@ -1,0 +1,347 @@
+import { inlineConfirmation } from '../navigation/confirmation.js';
+
+function node(tag, text) {
+  const element = document.createElement(tag);
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+function input(form, name, title, options = {}) {
+  const label = node('label', title);
+  const control = node('input');
+  control.name = name;
+  Object.assign(control, { required: true }, options);
+  label.append(control);
+  form.append(label);
+  return control;
+}
+function button(parent, title, handler) {
+  const control = node('button', title);
+  control.type = 'button';
+  control.addEventListener('click', handler);
+  parent.append(control);
+  return control;
+}
+function liveStatus() {
+  const status = node('p');
+  status.setAttribute('role', 'status');
+  return status;
+}
+async function busy(control, status, operation) {
+  if (control.disabled) return;
+  control.disabled = true;
+  status.textContent = 'Working…';
+  try { await operation(); }
+  catch (error) { status.textContent = error.message || 'Could not complete this action.'; }
+  finally { control.disabled = false; }
+}
+function place(anchor, title) {
+  const panel = node('section');
+  panel.className = 'work-overview release-readiness';
+  panel.append(node('h2', title));
+  anchor.after(panel);
+  return panel;
+}
+
+export function mountReleaseSetup(anchor, invoke) {
+  const panel = place(anchor, 'Release Readiness setup');
+  panel.id = 'release-setup';
+  const steps = node('ol');
+  for (const step of [
+    'Configure project approvers in Project workflow rules.',
+    'Save the required check names in Project checklist template.',
+    'Enable Bitbucket OAuth with Pipelines read access, then save the release policy below.',
+    'Run the connection check. In a Jira issue, save the branch commit, pipeline UUID and test step UUID.'
+  ]) steps.append(node('li', step));
+  const settings = node('details');
+  settings.append(node('summary', 'Project release policy'));
+  const form = node('form');
+  const fields = {
+    workspace: input(form, 'workspace', 'Bitbucket workspace slug'),
+    repository: input(form, 'repository', 'Repository slug'),
+    repoUuid: input(form, 'repoUuid', 'Bitbucket repository UUID'),
+    branch: input(form, 'branch', 'Release branch'),
+    environment: input(form, 'environment', 'Release environment'),
+    selector: input(form, 'selector', 'Custom pipeline for this environment'),
+    stepName: input(form, 'stepName', 'Required CI test step name'),
+    configSource: input(form, 'configSource', 'Configuration source reported by a trusted repository run'),
+    minTests: input(form, 'minTests', 'Minimum passing tests', { type: 'number', min: '1', max: '100000', value: '1' }),
+    maxAgeHours: input(form, 'maxAgeHours', 'Maximum evidence age (hours)', { type: 'number', min: '1', max: '168', value: '24' }),
+    requireConsumerReview: input(form, 'requireConsumerReview', 'Require a review for every direct Jira link', { type: 'checkbox', required: false, checked: true })
+  };
+  const passportEnabled = input(form, 'passportEnabled', 'Require an artifact-bound Release Passport', { type: 'checkbox', required: false });
+  fields.passportEnabled = passportEnabled;
+  const trustKeys = [
+    ['buildKey', 'Build signing public key'],
+    ['deploymentKey', 'Deployment signing public key'],
+    ['rolloutKey', 'Rollout signing public key']
+  ].map(([name, label]) => {
+    const key = input(form, name, label, { maxLength: 256 });
+    fields[name] = key;
+    return key;
+  });
+  const syncTrust = () => {
+    for (const key of trustKeys) {
+      key.disabled = !passportEnabled.checked;
+      key.required = passportEnabled.checked;
+      key.parentElement.hidden = !passportEnabled.checked;
+    }
+  };
+  syncTrust();
+  passportEnabled.addEventListener('change', syncTrust);
+  const pactLabel = node('label', 'Pact compatibility mode');
+  const pactMode = node('select');
+  pactMode.name = 'pactMode';
+  for (const [label, value] of [['Off', 'off'], ['Advisory', 'advisory'], ['Required for approval', 'required']]) {
+    pactMode.add(new Option(label, value));
+  }
+  pactLabel.append(pactMode);
+  form.append(pactLabel);
+  const pactEnvironment = input(form, 'pactEnvironment', 'Pact Broker environment name', { maxLength: 100 });
+  fields.pactMode = pactMode;
+  fields.pactEnvironment = pactEnvironment;
+  function syncPactFields() {
+    const enabled = pactMode.value !== 'off';
+    pactEnvironment.required = enabled;
+    pactEnvironment.disabled = !enabled;
+  }
+  syncPactFields();
+  pactMode.addEventListener('change', syncPactFields);
+  const save = node('button', 'Save release policy');
+  save.type = 'submit';
+  save.disabled = true;
+  form.append(save);
+  settings.append(form);
+  const status = liveStatus();
+  panel.append(steps, settings, status);
+  button(panel, 'Test Bitbucket connection', event => busy(event.currentTarget, status, async () => {
+    const result = await invoke('checkReleaseConnection');
+    status.textContent = result.message;
+  }));
+  invoke('getReleasePolicy').then(({ policy, oauthEnabled }) => {
+    if (policy) for (const [name, control] of Object.entries(fields)) {
+      if (control.type === 'checkbox') control.checked = policy[name] === true;
+      else control.value = policy[name] ?? '';
+    }
+    syncPactFields();
+    syncTrust();
+    status.textContent = oauthEnabled ? 'Bitbucket OAuth is enabled. Test your connection.' : 'Bitbucket OAuth setup is pending.';
+    save.disabled = false;
+  }).catch(() => { status.textContent = 'Could not load release policy. Reload and check Jira access.'; });
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!form.reportValidity()) return;
+    void busy(save, status, async () => {
+      const payload = Object.fromEntries(new FormData(form));
+      payload.requireConsumerReview = fields.requireConsumerReview.checked;
+      payload.passportEnabled = fields.passportEnabled.checked;
+      await invoke('saveReleasePolicy', payload);
+      status.textContent = 'Release policy saved. Run the connection check.';
+    });
+  });
+}
+
+export function mountReleaseReadiness(anchor, invoke, router) {
+  const panel = place(anchor, 'Release Readiness');
+  panel.id = 'release-readiness';
+  panel.append(node('p', 'Review the saved commit, required CI evidence, Jira checklist and consumer readiness before approving.'));
+  const status = liveStatus();
+  const resultPanel = node('div');
+  const targetForm = node('form');
+  targetForm.hidden = true;
+  const fields = {
+    commit: input(targetForm, 'commit', 'Full commit SHA', { maxLength: 40 }),
+    runId: input(targetForm, 'runId', 'Bitbucket pipeline UUID', { maxLength: 38 }),
+    stepId: input(targetForm, 'stepId', 'Bitbucket step UUID', { maxLength: 38 })
+  };
+  const artifact = input(targetForm, 'artifact', 'Artifact digest (sha256:…)', { maxLength: 71, required: false, disabled: true });
+  fields.artifact = artifact;
+  artifact.parentElement.hidden = true;
+  const attestationLabel = node('label', 'Signed build attestation');
+  const attestation = node('textarea');
+  attestation.name = 'buildAttestation';
+  attestation.maxLength = 12000;
+  attestation.disabled = true;
+  attestationLabel.hidden = true;
+  attestationLabel.append(attestation);
+  targetForm.append(attestationLabel);
+  const save = node('button', 'Save release target');
+  save.type = 'submit';
+  targetForm.append(save);
+  panel.append(status, resultPanel, targetForm);
+  let last;
+  const refresh = button(panel, 'Load release readiness', event => busy(event.currentTarget, status, async () => {
+    last = null;
+    confirmApproval.reset();
+    approve.hidden = true;
+    print.hidden = true;
+    issuePassport.hidden = true;
+    passportText.hidden = true;
+    passportText.value = '';
+    resultPanel.replaceChildren();
+    const view = await invoke('getReleaseReadiness');
+    targetForm.hidden = !view.canEdit;
+    artifact.disabled = attestation.disabled = !view.passportEnabled;
+    artifact.required = attestation.required = view.passportEnabled;
+    artifact.parentElement.hidden = attestationLabel.hidden = !view.passportEnabled;
+    if (view.target) for (const [name, control] of Object.entries(fields)) control.value = view.target[name] ?? '';
+    paint(view);
+  }));
+  const approve = button(panel, 'Approve this snapshot', event => busy(event.currentTarget, status, async () => {
+    if (event.isTrusted !== true || !last?.canApprove || !last.digest) return;
+    if (!confirmApproval.confirm(last.digest, () => {
+      status.textContent = `Approve commit ${last.target?.commit ?? 'unavailable'} for ${last.environment ?? 'this release environment'}? Select Confirm to record the decision.`;
+    })) return;
+    const result = await invoke('approveReleaseSnapshot', { digest: last.digest });
+    last = null;
+    approve.hidden = true;
+    print.hidden = true;
+    status.textContent = `Approval recorded at ${new Date(result.at).toLocaleString()}.`;
+  }));
+  approve.hidden = true;
+  const confirmApproval = inlineConfirmation(approve);
+  const print = button(panel, 'Print release review', () => {
+    if (!last) return;
+    const copy = resultPanel.cloneNode(true);
+    for (const control of copy.querySelectorAll('button')) control.replaceWith(document.createTextNode(control.textContent));
+    const report = node('article');
+    report.className = 'release-review-print';
+    report.append(node('h1', 'ChangeLens release review'), node('p', `Release status: ${last.status}`),
+      node('p', `Printed ${new Date().toLocaleString()}`), copy);
+    document.body.append(report);
+    try { window.print(); }
+    finally { report.remove(); }
+  });
+  print.hidden = true;
+  const passportText = node('textarea');
+  passportText.hidden = true;
+  passportText.readOnly = true;
+  passportText.setAttribute('aria-label', 'Signed release passport');
+  const issuePassport = button(panel, 'Issue signed Release Passport', event => busy(event.currentTarget, status, async () => {
+    const result = await invoke('issueReleasePassport', { digest: last?.digest });
+    passportText.hidden = false;
+    passportText.value = result.passport;
+    passportText.select();
+    status.textContent = `Passport expires ${new Date(result.expiresAt).toLocaleString()}. Give it to the deployment job for digest verification.`;
+  }));
+  issuePassport.hidden = true;
+  panel.append(passportText);
+  const pack = node('textarea');
+  pack.hidden = true;
+  pack.readOnly = true;
+  pack.setAttribute('aria-label', 'Release evidence pack JSON');
+  panel.append(pack);
+  button(panel, 'Download my approval records', event => busy(event.currentTarget, status, async () => {
+    const data = await invoke('exportReleaseApprovals');
+    if (!data.rows.length) { status.textContent = 'No approval records found for your account on this issue.'; return; }
+    const json = JSON.stringify(data, null, 2);
+    pack.hidden = false;
+    pack.value = json;
+    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    const link = node('a');
+    link.href = url;
+    link.download = 'changelens-release-evidence.json';
+    panel.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    status.textContent = data.partial ? 'Evidence pack prepared. The record scan was limited.' : 'Evidence pack prepared. Copy the JSON shown if the download is blocked.';
+  }));
+  targetForm.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!targetForm.reportValidity()) return;
+    void busy(save, status, async () => {
+      await invoke('saveReleaseTarget', Object.fromEntries(new FormData(targetForm)));
+      last = null;
+      approve.hidden = true;
+      print.hidden = true;
+      issuePassport.hidden = true;
+      passportText.hidden = true;
+      passportText.value = '';
+      attestation.value = '';
+      resultPanel.replaceChildren();
+      status.textContent = 'Release target saved. Load readiness to review the new snapshot.';
+    });
+  });
+
+  function paint(view) {
+    last = view;
+    print.hidden = false;
+    approve.hidden = !view.canApprove;
+    issuePassport.hidden = !view.canIssuePassport;
+    status.textContent = `Release status: ${view.status}.`;
+    if (view.target) resultPanel.append(node('p', `Commit ${view.target.commit} · Environment ${view.environment} · Owner ${view.owner ?? 'unassigned'}`));
+    if (view.policyVersion) resultPanel.append(node('p', `Policy ${view.policyVersion.slice(0, 12)}`));
+    for (const reason of view.reasons ?? []) resultPanel.append(node('p', reason));
+    if (view.artifact && view.artifact.status !== 'disabled') {
+      resultPanel.append(node('h3', 'Artifact provenance'));
+      resultPanel.append(node('p', view.artifact.status === 'ready'
+        ? `Build signature verified · ${view.artifact.subject.artifact}`
+        : view.artifact.reason));
+    }
+    if (view.ci) {
+      resultPanel.append(node('h3', 'Bitbucket Pipelines'), node('p', `Evidence: ${view.ci.status}`));
+      if (view.ci.counts) resultPanel.append(node('p', `${view.ci.counts.passed} passed · ${view.ci.counts.failed} failed · ${view.ci.counts.total} reported`));
+      if (view.ci.link) button(resultPanel, 'Open Bitbucket run', () => router.open(view.ci.link).catch(() => { status.textContent = 'Could not open the Bitbucket run.'; }));
+      for (const reason of view.ci.reasons) resultPanel.append(node('p', reason));
+    }
+    if (view.checks) {
+      resultPanel.append(node('h3', 'Required Jira checklist'), node('p', `${view.checks.total} checks · ${view.checks.status}`));
+      for (const { code, name } of view.checks.reasons) resultPanel.append(node('p', code.replaceAll('-', ' ') + (name ? `: ${name}` : '')));
+    }
+    if (view.consumers) {
+      resultPanel.append(node('h3', 'Consumer readiness'), node('p', view.consumers.reason ?? view.consumers.status));
+      for (const row of view.consumers.rows) {
+        const detail = node('p', `${row.state} · ${row.owner ?? 'owner unavailable'} `);
+        button(detail, row.key, () => router.open(`/browse/${encodeURIComponent(row.key)}`).catch(() => { status.textContent = 'Could not open the consumer issue.'; }));
+        resultPanel.append(detail);
+      }
+    }
+    if (view.pact && view.pact.mode !== 'off') {
+      resultPanel.append(node('h3', 'Pact contract compatibility'),
+        node('p', `${view.pact.mode} · ${view.pact.status}${view.pact.environment ? ` · ${view.pact.environment}` : ''}`),
+        node('p', view.pact.message));
+      for (const row of view.pact.rows) {
+        const entry = node('p', `${row.name} ${row.version} · ${row.relationship} · ${row.status}${row.owner ? ` · Owner: ${row.owner}` : ''}`);
+        if (row.status === 'failed') entry.append(document.createTextNode(' · Review the failing contract and coordinate with the affected team.'));
+        if (row.status === 'unknown') entry.append(document.createTextNode(' · Check the deployment record and publish verification for this exact version.'));
+        if (row.issueKey) button(entry, row.issueKey, () => router.open(`/browse/${encodeURIComponent(row.issueKey)}`).catch(() => {
+          status.textContent = 'Could not open the consumer issue.';
+        }));
+        if (row.link) button(entry, 'Open Pact verification', () => router.open(row.link).catch(() => {
+          status.textContent = 'Could not open the Pact verification.';
+        }));
+        resultPanel.append(entry);
+      }
+      if (view.pact.partial) resultPanel.append(node('p', `Displaying ${view.pact.rows.length} of ${view.pact.observed} rows.`));
+    }
+    if (view.priorApproval) resultPanel.append(node('p', 'A previous approval exists. The current snapshot needs a fresh review.'));
+    if (view.approval) resultPanel.append(node('p', `Approved on ${new Date(view.approval.at).toLocaleString()}.`));
+    if (view.status === 'ready' && !view.approval && !view.canApprove) resultPanel.append(node('p', 'A configured approver other than the target author must approve this snapshot.'));
+  }
+  const outcomes = node('section');
+  outcomes.id = 'post-release';
+  const outcomeStatus = liveStatus();
+  const outcomeRows = node('div');
+  outcomes.append(node('h3', 'Post-release verification'), outcomeStatus, outcomeRows);
+  button(outcomes, 'Load deployment and rollout outcomes', event => busy(event.currentTarget, outcomeStatus, async () => {
+    outcomeRows.replaceChildren();
+    const data = await invoke('getReleaseOutcomes');
+    for (const event of data.rows) {
+      const row = node('section');
+      row.append(node('h4', `${event.kind === 'deployment' ? 'Deployment' : 'Canary analysis'} · ${event.state}`),
+        node('p', `${new Date(event.at).toLocaleString()} · ${event.subject.environment} · ${event.subject.artifact}`),
+        node('p', `Deployment ${event.deploymentId} · Approval ${event.approval.slice(0, 12)}`));
+      if (event.runUrl) button(row, 'Open controller run', () => router.open(event.runUrl).catch(() => {
+        outcomeStatus.textContent = 'Could not open the controller run.';
+      }));
+      for (const metric of event.metrics) {
+        row.append(node('p', `${metric.name}: ${metric.value ?? 'value unavailable'} · ${metric.status}${metric.threshold ? ` · ${metric.threshold}` : ''}`));
+      }
+      outcomeRows.append(row);
+    }
+    outcomeStatus.textContent = data.rows.length ? `${data.rows.length} signed outcome(s).${data.partial ? ' Results are limited.' : ''}`
+      : 'No signed deployment or rollout outcomes have been received.';
+  }));
+  panel.append(outcomes);
+  refresh.disabled = false;
+}

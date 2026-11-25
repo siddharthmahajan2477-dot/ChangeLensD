@@ -1,0 +1,12 @@
+{
+  "name": "changelens-demo-payment",
+  "private": true,
+  "type": "module",
+  "description": "Isolated local HTTP contract-change demonstration; not a payment processor",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "verify:v1": "node verify.mjs 1",
+    "verify:v2": "node verify.mjs 2"
+  },
+  "engines": { "node": ">=20" }
+}
