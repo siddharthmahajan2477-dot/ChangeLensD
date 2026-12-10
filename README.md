@@ -56,3 +56,4 @@ An administrator can enable model usage with `forge variables set -e development
 **Ask ChangeLens** opens a shared question panel from Workspace or Diagram. Select any catalog entry and ask in your own words. The selected feature, its controls and supported permission-checked records provide context. Private note contents are excluded. Free-form answers use the same CL_LLM_ENABLED setting as the release brief.
 
 See [Release rehearsals and customer outcomes](docs/release-rehearsals.md) for the four CI checks, signed report setup and verified-deployment follow-up.
+"# ChangeLensD" 
