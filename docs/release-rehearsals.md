@@ -40,3 +40,13 @@ Retain rehearsal.cl1 as a CI artifact. Paste its contents into the matching issu
 
 Link the issue to an enabled CRM account with an owner and a contact whose email matches the verified intake sender. The account owner can opt in to Jira reminders before a deployment. An accepted signed deployment event queues a notification for that owner. After deployment the owner selects the account and verified deployment, previews the email and explicitly confirms sending. Preserve the CL-PROMISE reference in the reply. ChangeLens associates the authenticated inbound reply with the matching update and links its Jira comment. An ambiguous or untagged reply stays in the normal email thread.
 
+
+## Incident deployment gate
+
+From a trusted pipeline configuration, pass `--incident-gate` after the output filename and set `reviewedSuiteSha256` in the configuration to the SHA-256 of the independently reviewed driver. Pin this digest outside the candidate branch. The driver must return 42 exclusively for the specific incident assertion (for example, two settled charges). Return 0 for a successful assertion and a different exit code for setup failures. Existing reporting mode retains its original exit-code contract.
+
+The gate writes its signed report before returning 0 for a passing candidate or 2 for an assessed non-passing run. Configuration or execution errors also block deployment. Retain the current job’s report even on failure, preserve the original exit status when publishing, and require both this gate and Passport verification before deploying. Use a fresh artifact path per run. Only run trusted code in this runner; a separate isolated executor is required for untrusted candidates.
+
+### Link an incident run to a saved criterion
+
+Save the checklist for the current release commit and environment. In the criterion evidence reference field, enter `cl-suite:` followed by the 64-character SHA-256 of the reviewed test driver. In gate mode, set the runner configuration field `criterion` to an object such as `{"snapshotId":"12345","checkId":"1"}`, using the actual Jira checklist comment ID and the one-based position of the criterion. Bitbucket supplies `BITBUCKET_PIPELINE_UUID`. Import the signed report in Replay a resolved incident. Current criterion verdicts appear above the historical runs. Saving another snapshot requires a matching new report.

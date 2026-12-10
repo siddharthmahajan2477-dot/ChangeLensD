@@ -1,7 +1,8 @@
 import api,{route,getAppContext} from '@forge/api';
 import {kvs,WhereConditions} from '@forge/kvs';
 import {createHash} from 'node:crypto';
-import {getReleasePolicy} from './forge.js';
+import {criterionReceipt} from './criterion-receipt.js';
+import {currentProofTarget,getReleasePolicy} from './forge.js';
 import {verifyEvidence} from './signed-evidence.js';
 import {assessRun,rehearsals,followupName} from './rehearsals.js';
 import {crmStore} from '../crm/store.js';
@@ -26,6 +27,23 @@ async function list(prefix){
  const page=await kvs.query().where('key',WhereConditions.beginsWith(prefix)).limit(30).getMany();
  return {rows:page.results.map(x=>x.value),partial:!!page.nextCursor};
 }
+export async function todayCriteria({context,payload}, loadChecklist) {
+ const project = String(context.extension.project.id);
+ const issueRef = context.extension.issue?.id || payload.issueKey;
+ if (typeof issueRef !== 'string' || !/^(?:[0-9]+|[A-Z][A-Z0-9_]*-[1-9][0-9]*)$/.test(issueRef)) throw Error('Choose a Jira issue.');
+ const response = await api.asUser().requestJira(route`/rest/api/3/issue/${issueRef}?fields=project`);
+ if (!response.ok) throw Error('Issue unavailable.');
+ const issue = await response.json();
+ if (String(issue.fields.project.id) !== project) throw Error('Choose an issue from this project.');
+ const checklist = await loadChecklist(issue.key);
+ if (checklist.status !== 'found') return {issueKey:issue.key,status:checklist.status,criteria:[]};
+ const [release,history] = await Promise.all([currentProofTarget(project,issue.id),list('cl-rehearsal:'+issue.id+':incident:')]);
+ const criteria = checklist.checks.map((check,index) => ({
+   name:check.name,...criterionReceipt({...check,id:String(index+1)},checklist,release,history)
+ }));
+ return {issueKey:issue.key,status:'found',commit:release?.target?.commit,criteria};
+}
+
 export async function rehearsal(request){
  const {context,payload:p}=request;
  const issue=await scope(context,p.action!=='read');
@@ -45,6 +63,15 @@ export async function rehearsal(request){
  const at=Date.parse(record.at);if(!Number.isFinite(at)||at>Date.now()+60000)throw Error('Invalid evidence time.');
  const result=assessRun(p.feature,record);
  const value={at:record.at,reference:record.reference,source:url.href,suite:record.suite,steps:record.steps,result};
+ if (spec.id === 'incident' && record.protocol === 'incident-assertion-v1') value.protocol = record.protocol;
+ if (value.protocol && record.binding) {
+   const {snapshotId, checkId, runId} = record.binding;
+   if (typeof snapshotId !== 'string' || !/^[1-9][0-9]{0,19}$/.test(snapshotId)
+       || typeof checkId !== 'string' || !/^(?:[1-9]|1[0-9]|20)$/.test(checkId)
+       || typeof runId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(runId)) throw Error('Invalid criterion binding.');
+   value.binding = {snapshotId, checkId, runId};
+   value.repoUuid = record.repoUuid;
+ }
  await kvs.set(prefix+String(9999999999999-at).padStart(13,'0')+':'+hash(token),value);
  return {saved:true};
 }

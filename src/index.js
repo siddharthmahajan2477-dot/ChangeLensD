@@ -1,7 +1,7 @@
 import { answerFeature } from './navigation/feature-answer.js';
 import { chat } from '@forge/llm';
 import { releaseBrief } from './release/brief.js';
-import api, { route } from '@forge/api';
+import api, { getAppContext, route } from '@forge/api';
 import { guardedOperations } from './backend/request-context.js';
 import { makeResolver } from '@forge/resolver';
 import { jiraCrm } from './crm/forge.js';
@@ -46,7 +46,7 @@ import { lookupReportedIssue } from './intake/existing-issue-forge.js';
 import { readActionTracking } from './actions/tracking.js';
 import { validateWorkflow, applyWorkflow, mayRecordDecision, runConfiguredTasks } from './config/workflow.js';
 import { getOwnerAcknowledgement, acknowledgeOwnership } from './actions/acknowledgement.js';
-import { stateComment, latestChecklist } from './evidence/checklist-state.js';
+import { stateComment } from './evidence/checklist-state.js';
 import { getSelfReminderPreferences, setSelfReminderPreferences, getReminderHistory, retryRateLimitedReminder } from './reminders/forge.mjs';
 import { createHash } from 'node:crypto';
 import { kvs } from '@forge/kvs';
@@ -102,10 +102,6 @@ async function createIssueComment(issueKey, body) {
   if (!data.id) return { status: 'unknown', message: 'No comment ID returned. Check Jira comments before retrying.' };
   return { status: 'saved', commentId: data.id };
 }
-async function loadChecklist(issueKey) {
-  const data = await jiraGet(route`/rest/api/3/issue/${issueKey}/comment?orderBy=-created&maxResults=100`, 'Could not load checklist history');
-  return latestChecklist(data);
-}
 async function diagramIssue({context, payload}) {
   const key = context?.extension?.issue?.key;
   if (key) return key;
@@ -138,7 +134,57 @@ function fieldOptions(fields) {
     priorities: (priority?.allowedValues ?? []).filter((p) => p.id && p.name).map(({ id, name }) => ({ id, name })) };
 }
 import {rehearsal} from './release/rehearsal-forge.js';
+import { issueContext as readAssistantIssue } from './rovo-action.js';
+
+async function verifyConnectionIssue({context,payload}) {
+  const ref = context.extension.issue?.id || payload.issueKey;
+  if (!ref || !/^(?:[0-9]+|[A-Z][A-Z0-9_]*-[1-9][0-9]*)$/.test(ref)) throw Error('Choose a project issue.');
+  const issue = await jiraGet(route`/rest/api/3/issue/${ref}?fields=project`, 'Issue unavailable');
+  if (String(issue.fields.project.id) !== String(context.extension.project.id)) throw Error('Choose a project issue.');
+  const scoped = {context:{...context,extension:{...context.extension,issue:{id:String(issue.id),key:issue.key}}}};
+  switch (payload.provider) {
+    case 'Teamwork Graph': {
+      const result = await getGraphPullRequests(scoped);
+      return {message:result.status === 'ok' ? 'Graph responded. Visible linked PRs: ' + result.requests.length : result.message};
+    }
+    case 'Rovo':
+    case 'Atlassian MCP': {
+      const result = await readAssistantIssue({issueKey:issue.key});
+      return {message:result.ok ? 'Shared Jira action returned ' + issue.key + '. Confirm client access by requesting the same issue in ' + payload.provider + '.' : result.message};
+    }
+    case 'Argo': {
+      const result = await getReleaseOutcomes(scoped);
+      const receipt = result.rows.find(row => row.kind === 'rollout');
+      return {message:receipt ? 'Recorded signed rollout: ' + receipt.state + ' · ' + receipt.at : 'No rollout receipt in the latest visible outcomes for this issue.'};
+    }
+    case 'Pact': {
+      const release = await getReleaseReadiness(scoped, loadWorkflow, loadChecklist);
+      return {message:release.pact?.message || (release.pact ? 'Compatibility result: ' + release.pact.status : 'Save a release policy and candidate target first.')};
+    }
+    case 'Forge LLM': {
+      if (process.env.CL_LLM_ENABLED !== 'true') return {message:'Model calls are disabled in this Forge environment.'};
+      const release = await getReleaseReadiness(scoped, loadWorkflow, loadChecklist);
+      const brief = await releaseBrief(release, issue.key, chat, true);
+      return {message:brief.mode === 'ai' ? 'Model returned a valid ranking for ' + issue.key : 'Model ranking unavailable. Standard evidence remains accessible.'};
+    }
+    default: throw Error('Unknown connection.');
+  }
+}
+import {loadChecklist,readVerdicts} from './release/read-verdicts.js';
+import {getLinkedWarnings} from './bitbucket/linked-warnings.js';
 const operations = {
+  getLinkedWarnings,
+  verifyConnectionIssue,
+  getTodayCriteria: readVerdicts,
+  getConnectionSettings: async req => {
+    const {policy,oauthEnabled} = await getReleasePolicy(req);
+    return {oauthEnabled, policy: Boolean(policy), pact: Boolean(policy?.pactMode && policy.pactMode !== 'off'),
+      rollout: Boolean(policy?.rolloutKey), mail: Boolean(process.env.CL_EMAIL_ISSUE_TYPE_ID && process.env.CL_EMAIL_ALLOWED_SENDERS && process.env.CL_POSTMARK_WEBHOOK_SECRET &&
+        String(req.context.extension.project.id) === process.env.CL_EMAIL_PROJECT_ID &&
+        getAppContext().installationAri.installationId === process.env.CL_EMAIL_INSTALLATION_ID),
+      llm: process.env.CL_LLM_ENABLED === 'true'};
+  },
+
   rehearsal,
   askChangeLens: request => answerFeature(request, operations, chat, process.env.CL_LLM_ENABLED === 'true'),
   jiraCrm,

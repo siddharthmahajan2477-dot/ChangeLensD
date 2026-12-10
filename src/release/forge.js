@@ -253,11 +253,17 @@ export async function issueReleasePassport({ context, payload }, loadWorkflow, l
   return { passport, expiresAt };
 }
 
+export async function currentProofTarget(projectId, issueId) {
+  const [policy, target] = await Promise.all([readPolicy(projectId), kvs.get(targetKey(issueId))]);
+  if (!policy || target?.projectId !== projectId) return null;
+  return {target: validateReleaseTarget(target), repoUuid: policy.repoUuid, environment: policy.environment};
+}
+
 export async function getReleaseReadiness({ context }, loadWorkflow, loadChecklist) {
   const ctx = await releaseContext(context, loadWorkflow);
   const result = await evaluate(ctx, loadChecklist);
   const { snapshot, ...view } = result;
-  return { ...view, maxAgeHours: ctx.policy?.maxAgeHours ?? null };
+  return { ...view, repoUuid: ctx.policy?.repoUuid ?? null, maxAgeHours: ctx.policy?.maxAgeHours ?? null };
 }
 export async function approveReleaseSnapshot({ context, payload }, loadWorkflow, loadChecklist) {
   const ctx = await releaseContext(context, loadWorkflow);

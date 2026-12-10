@@ -5,7 +5,7 @@ function node(document, tag, text, className) {
   return element;
 }
 
-export function mountCrm({ document, invoke, surface, openIssue, openProject }) {
+export function mountCrm({ document, invoke, surface, openIssue, openProject, onEnabled }) {
   const panel = node(document, 'section', null, 'workspace-preview workspace-crm');
   panel.id = 'workspace-crm';
   panel.hidden = true;
@@ -286,6 +286,7 @@ export function mountCrm({ document, invoke, surface, openIssue, openProject }) 
     })));
   }
   function render() {
+    onEnabled?.(data?.enabled === true);
     output.replaceChildren();
     if (!data) return;
     if (surface === 'project' && data.canManage) output.append(settings());

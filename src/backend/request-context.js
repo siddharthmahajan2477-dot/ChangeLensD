@@ -45,7 +45,7 @@ const fields = Object.fromEntries(Object.entries({
  createPrivateNote:['recipient','envelope','hours'],openPrivateNote:['code','verifier'],
  revokePrivateNote:['code'],getPrivateNoteHistory:['code'],saveConfluenceProposal:['pageId','version','reviewer','text'],
  getConfluenceProposal:['code'],approveConfluenceProposal:['code'],publishConfluenceProposal:['code','confirmed'],
- getCurrentChecklist:[],getSetup:[],getIssueTimeline:[],getRecentIssues:[],getOperationalReviews:[],
+ getLinkedWarnings:['issueKey'],getTodayCriteria:['issueKey'],getConnectionSettings:[],verifyConnectionIssue:['issueKey','provider'],getCurrentChecklist:[],getSetup:[],getIssueTimeline:[],getRecentIssues:[],getOperationalReviews:[],
  getEvidenceReports:[],getRemoteLinks:[],getSubtaskTypes:[],getChecklistTemplate:[],getWorkflowSettings:[],
  getActionTracking:[],getIssueContext:[],getEvidenceAttachments:[],getConsumerReadiness:[],
  askChangeLens:['feature','question'],approveReleaseSnapshot:['digest'],getServiceSources:['key'],

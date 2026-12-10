@@ -42,9 +42,9 @@ function place(anchor, title) {
   return panel;
 }
 
-export function mountReleaseSetup(anchor, invoke) {
+export function mountReleaseSetup(anchor, invoke, {embedded = false} = {}) {
   const panel = place(anchor, 'Release Readiness setup');
-  panel.id = 'release-setup';
+  if (!embedded) panel.id = 'release-setup';
   const steps = node('ol');
   for (const step of [
     'Configure project approvers in Project workflow rules.',

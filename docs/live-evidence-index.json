@@ -1,0 +1,12 @@
+[
+  {
+    "item": "a",
+    "status": "Verified live",
+    "evidence": "docs/development-deploy-evidence.txt"
+  },
+  {
+    "item": "b",
+    "status": "Verified live",
+    "evidence": "docs/live-today-cltest-3-verdict.png"
+  }
+]

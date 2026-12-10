@@ -1,0 +1,13 @@
+Source: operator-provided PowerShell transcripts in this chat. Selected raw lines.
+
+forge.cmd install list (before deploy)
+│ ff69130a-64d2-47b6-8f29-803e846cbc52 │ development │ Site         │ one-atlas-tdnn.atlassian.net: Jira (required) │ 6       │ Up-to-date │
+
+forge.cmd deploy --environment development
+Running forge lint...
+1 issue found. Run forge lint to review the warnings.
+√ Deployed
+Deployed ChangeLens to the development environment.
+i The version of your app [6.3.0] that was just deployed to [development] is not eligible for the Runs on Atlassian program.
+
+Scope: existing development installation and successful development deployment. No runtime UI assertion.

@@ -6,12 +6,28 @@ import {resolve,join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {rehearsals,assessRun} from '../src/release/rehearsals.js';
 import {signEvidence} from '../src/release/signed-evidence.js';
-const [configPath,outputPath]=process.argv.slice(2);
+const [configPath,outputPath,mode]=process.argv.slice(2);
+if(mode && mode !== '--incident-gate')throw Error('Unknown runner option.');
+const gate = mode === '--incident-gate';
 if(!outputPath)throw Error('Usage: node scripts/run-rehearsal.mjs config.json report.cl1');
 const cfg=JSON.parse(readFileSync(configPath,'utf8'));
 const spec=rehearsals[cfg.feature];
 if(!spec)throw Error('Unknown rehearsal.');
 const suite=resolve(cfg.check),suiteHash=createHash('sha256').update(readFileSync(suite)).digest('hex');
+if(gate && (spec.id !== 'incident' || !/^[0-9a-f]{64}$/.test(cfg.reviewedSuiteSha256) || suiteHash !== cfg.reviewedSuiteSha256)){
+ throw Error('The incident gate requires the reviewed check driver digest.');
+}
+let binding;
+if (cfg.criterion !== undefined) {
+ const { snapshotId, checkId } = cfg.criterion ?? {};
+ const runId = (process.env.BITBUCKET_PIPELINE_UUID ?? '').replace(/^\{(.*)\}$/, '$1').toLowerCase();
+ if (!gate || typeof snapshotId !== 'string' || !/^[1-9][0-9]{0,19}$/.test(snapshotId)
+     || typeof checkId !== 'string' || !/^(?:[1-9]|1[0-9]|20)$/.test(checkId)
+     || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(runId)) {
+   throw Error('A criterion receipt requires incident gate mode, a saved checklist item and the Bitbucket pipeline UUID.');
+ }
+ binding = { snapshotId, checkId, runId };
+}
 const secret=process.env.CL_REHEARSAL_SIGNING_KEY;
 if(!secret)throw Error('Set CL_REHEARSAL_SIGNING_KEY in the trusted CI job.');
 delete process.env.CL_REHEARSAL_SIGNING_KEY;
@@ -62,12 +78,18 @@ try{
    const artifactFile=join(root,'artifact-'+i+'.txt');
    if(!result){
      const run=spawnSync(process.execPath,[suite],{cwd:primary,stdio:'inherit',timeout:300000,env:{...process.env,CL_STAGE:spec.stages[i],CL_REHEARSAL_ARTIFACT_FILE:artifactFile,CL_SECONDARY:commits[1]?secondary:'',CL_JOURNEY_STATE:state}});
-     result=run.status===0?'pass':run.status===1?'fail':'untested';
+     // The gate driver reserves 42 for the reviewed incident assertion.
+     const assertionFailure = gate ? 42 : 1;
+     result=run.status===0?'pass':run.status===assertionFailure?'fail':'untested';
    }
    const artifact=existsSync(artifactFile)?readFileSync(artifactFile,'utf8').trim():null;
    if(artifact&&!/^sha256:[a-f0-9]{64}$/.test(artifact))throw Error('Expected one SHA-256 artifact digest from the check driver.');
    steps.push({stage:spec.stages[i],commits,result,...(artifact?{artifact}:{})});
  }
  const record={kind:'rehearsal',type:spec.id,installationId:cfg.installationId,projectId:cfg.projectId,issueKey:cfg.issueKey,repoUuid:cfg.repoUuid,source:cfg.runUrl,reference:cfg.reference,suite:suiteHash,steps,at:new Date().toISOString()};
- console.log(assessRun(cfg.feature,record));writeFileSync(outputPath,signEvidence(record,secret)+'\n');
+ if(binding)record.binding=binding;
+ if(gate)record.protocol='incident-assertion-v1';
+ const assessment=assessRun(cfg.feature,record);
+ console.log(assessment);writeFileSync(outputPath,signEvidence(record,secret)+'\n');
+ if(gate && assessment !== 'Candidate passed regression check')process.exitCode=2;
 }finally{rmSync(root,{recursive:true,force:true});}

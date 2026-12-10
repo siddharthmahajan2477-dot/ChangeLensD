@@ -1,5 +1,6 @@
 import { categories, featureCount, filterCatalog, panelGroups, searchWords, suggestCatalogQuery } from './catalog.js';
 import { makeWorkspaceOverview } from './overview.js';
+import { mountWorkHome } from './work-home.js';
 import { mountDiagram } from './diagram.js';
 import { mapFeatures } from './diagram-catalog.js';
 import { mountCrm } from '../crm/ui.js';
@@ -195,7 +196,8 @@ export function mountFeatureWorkspace({ main, surface, otherSurface, getContext,
   const resultTitle = element('h3');
   resultHeading.append(resultTitle, status, clearFilters);
   directory.append(searchHeader, options, resultHeading, entries);
-  const crm = invoke && openIssue ? mountCrm({ document, invoke, surface, openIssue,
+  let syncCrm;
+  const crm = invoke && openIssue ? mountCrm({ document, invoke, surface, openIssue, onEnabled: enabled => syncCrm?.(enabled),
     openProject: surface === 'issue' ? otherSurface : null }) : null;
   const crmShortcut = crm ? action('CRM', () => crm.open(), 'workspace-secondary workspace-crm-shortcut') : null;
   if (crmShortcut) directoryHeading.append(crmShortcut);
@@ -227,7 +229,7 @@ export function mountFeatureWorkspace({ main, surface, otherSurface, getContext,
   dashboard.append(hero, navigator, breadcrumbs, layout);
   if (crm) dashboard.append(crm.panel);
   const walkthrough = element('details', undefined, 'workspace-all-tools');
-  walkthrough.append(element('summary', 'Sample change walkthrough'),
+  walkthrough.append(element('summary', 'SAMPLE - Change walkthrough'),
     element('p', 'Use a Jira test project to walk through an example API change with your own test evidence.'));
   const steps = element('ol');
   for (const [name, instruction] of [
@@ -625,6 +627,18 @@ export function mountFeatureWorkspace({ main, surface, otherSurface, getContext,
     current: () => selectedFeature?.name,
     reset: () => { selectFeature(null, null, false); render(); },
     restore: placePreview});
+  if (invoke) syncCrm = mountWorkHome({hero,surface,invoke,openIssue:async (issueKey, feature) => {
+    const context = await getContext?.().catch(() => null);
+    const key = issueViewKey(context,issueKey);
+    if (key && feature) {
+      try { localStorage.setItem(key, JSON.stringify({name:feature, at:Date.now()})); } catch {}
+    }
+    await openIssue(issueKey);
+  },openFeature:name => {
+    if (name === 'Optional CRM' && crm) return void crm.open();
+    if (featureCatalog.has(name)) return openFeature(featureCatalog.get(name), null, true);
+    if (mapFeatures.has(name)) diagramView.openByName(name);
+  }});
   if (overview && surface === 'project') {
     const changes = overview.querySelector('details');
     if (changes) {
@@ -657,8 +671,9 @@ export function mountFeatureWorkspace({ main, surface, otherSurface, getContext,
         try {
           const savedView = JSON.parse(localStorage.getItem(handoff) || 'null');
           localStorage.removeItem(handoff);
-          if (savedView && Date.now() - savedView.at < 15 * 60 * 1000 && featureCatalog.get(savedView.name)?.issue) {
-            openFeature(featureCatalog.get(savedView.name), null, true);
+          if (savedView && Date.now() - savedView.at < 15 * 60 * 1000 && mapFeatures.has(savedView.name)) {
+            if (featureCatalog.get(savedView.name)?.issue) openFeature(featureCatalog.get(savedView.name), null, true);
+            else if (!featureCatalog.has(savedView.name)) diagramView.openByName(savedView.name);
           }
         } catch { /* Invalid or inaccessible storage should not disrupt the workspace. */ }
       }

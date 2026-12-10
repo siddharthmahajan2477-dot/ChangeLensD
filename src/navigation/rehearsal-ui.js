@@ -1,3 +1,4 @@
+import { criterionReceipt } from '../release/criterion-receipt.js';
 import {rehearsals,followupName} from '../release/rehearsals.js';
 export function mountRehearsal(host,name,invoke,openFeature){
  const el=(t,text)=>{const n=document.createElement(t);if(text)n.textContent=text;return n;};
@@ -12,12 +13,60 @@ export function mountRehearsal(host,name,invoke,openFeature){
  if(customer){field('Linked customer account',account);form.append(watch);field('Verified deployment',deployment);field('Customer-visible update',message);}
  else{form.append(el('p',rehearsals[name].guide),el('p','Run the ChangeLens rehearsal runner in CI, then paste the signed report from its output artifact.'));field('Signed CI report',message);}
  form.append(submit);
+ const incident = name === 'Replay a resolved incident';
+ const proof = el('section');
+ if (incident) {
+   proof.setAttribute('aria-label', 'Current criterion verdicts');
+   host.prepend(proof);
+ }
+ function paintCriteria(checklist, release, history) {
+   proof.replaceChildren(el('h3', 'Acceptance criteria and proof'));
+   if (checklist?.status !== 'found') {
+     proof.append(el('p', checklist?.status === 'none' ? 'Save a checklist to review its criteria here.' : 'Current checklist unavailable. Review its saved state.'));
+   } else if (!release) {
+     proof.append(el('p', 'Release target unavailable. Refresh after checking access.'));
+   } else {
+     if (release.target) proof.append(el('p', 'Current candidate · ' + release.target.commit));
+     checklist.checks.forEach((check, index) => {
+       const receipt = criterionReceipt({...check, id:String(index + 1)}, checklist, release, history);
+       const card = el('article');
+       card.append(el('h4', check.name), el('strong', receipt.verdict), el('p', receipt.reason));
+       if (receipt.source) {
+         const source = el('button', 'Open matching pipeline run');
+         source.type = 'button';
+         source.onclick = async () => {
+           try { const {router} = await import('@forge/bridge'); await router.open(receipt.source); }
+           catch { status.textContent = 'Could not open the pipeline run.'; }
+         };
+         card.append(source);
+       }
+       proof.append(card);
+     });
+   }
+   const edit = el('button', 'Open saved review checklist');
+   edit.type = 'button';
+   edit.onclick = () => openFeature('Saved Review Checklists');
+   proof.append(edit);
+ }
+ let loadSequence = 0;
  let preview=null;
  const call=(action,data={})=>invoke('rehearsal',{feature:name,action,...data});
  async function load(){
+   const sequence = ++loadSequence;
    refresh.disabled=true;
+   if (incident) proof.replaceChildren(el('p', 'Loading current criteria…'));
    try{
-     const [r,release]=await Promise.all([call('read'),name==='Rehearse rollout and rollback'?invoke('getReleaseReadiness').catch(()=>null):null]);output.replaceChildren();
+     const [r,release,checklist]=await Promise.all([
+       call('read'),
+       incident || name==='Rehearse rollout and rollback' ? invoke('getReleaseReadiness').catch(()=>null) : null,
+       incident ? invoke('getCurrentChecklist').catch(()=>null) : null
+     ]);
+     if (sequence !== loadSequence) return;
+     output.replaceChildren();
+     if (incident) {
+       paintCriteria(checklist, release, r);
+       output.append(el('h3', 'Recorded run history'));
+     }
      if(customer){
        account.replaceChildren(...r.accounts.map(a=>new Option(a.name,a.id)));
        deployment.replaceChildren(...r.deployments.map(d=>new Option(d.at+' Â· '+d.artifact,d.id)));
@@ -31,6 +80,16 @@ export function mountRehearsal(host,name,invoke,openFeature){
          const article=el('article'),source=el('button','Open CI run');
          source.onclick=async()=>{const {router}=await import('@forge/bridge');await router.open(row.source);};
          article.append(el('h4',row.result),el('p',row.reference+' Â· '+row.at));
+         if (name === 'Replay a resolved incident' && row.protocol === 'incident-assertion-v1') {
+           const candidate = row.steps.find(step => step.stage === 'candidate');
+           const explanations = {
+             'Controls inconclusive': 'The check did not distinguish the original failure from the known fix. Review the control runs.',
+             'Inconclusive': 'A stage could not complete the reviewed assertion. Inspect the run before relying on this result.',
+             'Regression reproduced on candidate': 'The reviewed assertion reproduced the failure on this candidate. Review the failing run.',
+             'Candidate passed regression check': 'The check reproduced the original failure and passed on the fixed and candidate commits.'
+           };
+           article.append(el('p', explanations[row.result]), el('p', 'Recorded candidate · ' + candidate.commits[0]));
+         }
          const list=el('ol');for(const step of row.steps){
            const li=el('li',step.stage+' Â· '+step.result+' Â· '+step.commits.join(' / ')+(step.artifact?' Â· '+step.artifact:''));
            const subject=release?.artifact?.subject;
@@ -43,7 +102,12 @@ export function mountRehearsal(host,name,invoke,openFeature){
        }
      }
      if(r.partial)output.append(el('small','Showing a limited history.'));
-   }catch(e){status.textContent=e.message||'Records unavailable. Check access.';}finally{refresh.disabled=false;}
+   }catch(e){
+     if (sequence === loadSequence) {
+       if (incident) proof.replaceChildren(el('p', 'Current proof unavailable. Refresh records to retry.'));
+       status.textContent=e.message||'Records unavailable. Check access.';
+     }
+   }finally{if(sequence === loadSequence) refresh.disabled=false;}
  }
  watch.onclick=async()=>{watch.disabled=true;try{await call('watch',{accountId:account.value});status.textContent='Deployment reminder enabled for this account.';}catch(e){status.textContent=e.message;}finally{watch.disabled=false;}};
  form.onsubmit=async e=>{

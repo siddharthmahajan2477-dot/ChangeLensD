@@ -444,3 +444,16 @@ main:has(.feature-workspace) {
     break-after: avoid;
   }
 }
+
+.cl-work-home { min-width: 0; padding: var(--ds-space-200, 16px); background: var(--ds-surface-raised, var(--ds-surface)); border: 1px solid var(--ds-border); border-radius: 12px; }
+.cl-work-home nav { display: flex; flex-wrap: wrap; gap: var(--ds-space-100, 8px); }
+.cl-work-home nav [aria-pressed=true] { background: var(--ds-background-selected); color: var(--ds-text-selected); }
+.cl-work-home article, .cl-work-home details { padding: var(--ds-space-150, 12px); border: 1px solid var(--ds-border); border-radius: 8px; margin-block: var(--ds-space-100, 8px); overflow-wrap: anywhere; }
+.cl-work-home label, .cl-work-home select { max-width: 100%; }
+.cl-work-home button { margin: var(--ds-space-050, 4px); }
+.cl-work-home [hidden] { display: none !important; }
+.cl-connection-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--ds-space-100, 8px); }
+@media(min-width:1050px) {
+  .feature-workspace[data-surface=project]:not(.cld-enabled)>.cl-work-home {grid-column:2;grid-row:2;}
+  .feature-workspace[data-surface=project]:not(.cld-enabled):has(.cl-work-home)>.workspace-overview-tools {grid-row:3;}
+}
