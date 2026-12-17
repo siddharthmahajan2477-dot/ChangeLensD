@@ -8,6 +8,12 @@ Bring change requests, test results, cloud deployment evidence, and release revi
 
 [Judge walkthrough](JUDGE_GUIDE.md) · [Live verification](LIVE_VERIFICATION.md) · [Product catalog](PRODUCT.md) · [Privacy policy](https://github.com/siddharthmahajan2477-dot/changelens_legal/blob/main/PRIVACY.md)
 
+## Cloud to rollback, in one Jira issue
+
+![Illustrative walkthrough of connecting cloud and AI, reviewing a Jira issue, and recording signed rollback evidence](doc_assets/readme/cloud-rollback.gif)
+
+The operator performs the rollback in the cloud console. ChangeLens records the signed outcome in Jira.
+
 ## From workspace to signed proof
 
 <table>
