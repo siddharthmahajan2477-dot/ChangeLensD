@@ -1,22 +1,52 @@
+<a href="JUDGE_GUIDE.md">
+  <img src="doc_assets/readme/banner.gif" alt="ChangeLens. Animated Jira release review connecting cloud, AI, and signed proof." width="960">
+</a>
+
 # ChangeLens
 
-ChangeLens is a Jira-native workspace for reporting changes, assigning work, reviewing evidence and downstream impact, approving a release target, and recording rollout outcomes. It runs on the Jira project page and issue panel as Forge Custom UI built with HTML, JavaScript, CSS, and esbuild. Both entry points enable Jira theming before mounting.
+Bring change requests, test results, cloud deployment evidence, and release reviews together in Jira.
 
-## What ships in this working copy
+[Judge walkthrough](JUDGE_GUIDE.md) · [Live verification](LIVE_VERIFICATION.md) · [Product catalog](PRODUCT.md) · [Privacy policy](https://github.com/siddharthmahajan2477-dot/changelens_legal/blob/main/PRIVACY.md)
 
-- The core catalog contains [47 features across eight workflow areas](PRODUCT.md#existing-catalog). The Changes workspace includes project triage, saved browser views, issue detail and next actions, comparison, and a batch review tray.
-- The issue panel includes checklist snapshots, grouped evidence requests, dependency and consumer views, printable release reviews, and source links. The operational review log records rollback plans, temporary exceptions, and team-reported vulnerability decisions. Availability depends on Jira access and integration configuration.
-- Jira and email intake, duplicate review, reminders and escalation, reports, private notes, and release verification have local implementations. See [verification status](docs/verification-status.md) for their evidence and remaining acceptance checks.
+## From workspace to signed proof
 
-### Optional CRM
+<table>
+<tr>
+<td width="50%"><a href="PRODUCT.md"><img src="doc_assets/readme/workspace-card.png" alt="01 Workspace. Triage changes, assign ownership, and open the relevant checklist."></a></td>
+<td width="50%"><a href="docs/cloud-review.md"><img src="doc_assets/readme/cloud-card.png" alt="02 Cloud. Connect a provider and read deployment status for the selected environment."></a></td>
+</tr>
+<tr>
+<td width="50%"><a href="docs/ai-connections.md"><img src="doc_assets/readme/ai-card.png" alt="03 AI Connections. Use Rovo or a compatible MCP client to explain accessible evidence."></a></td>
+<td width="50%"><a href="docs/release-rehearsals.md"><img src="doc_assets/readme/proof-card.png" alt="04 Verified proof. Open the signed CI run and export the release review as a PDF."></a></td>
+</tr>
+</table>
 
-Open **CRM** from the project workspace. A Jira project administrator can turn CRM on or off for that project. When enabled, the project view supports accounts, Jira owner search, contacts, plain-text notes, follow-ups, and links to same-project Jira changes. The issue panel shows customer impact for the current issue and lets authorized users link or unlink an account.
+> [!TIP]
+> **Start in Jira.** Open the ChangeLens project tab for triage and reports. Open the ChangeLens panel on a work item to review its evidence.
 
-Jira users with **Browse Projects** can see CRM records in that project. **Edit Issues** is required to change CRM data, including on the linked issue for a link or unlink. Issue summaries are resolved with the viewer's current Jira access. Disabling CRM hides it and preserves records. Concurrent edits require refreshing the current record and reviewing it before retrying. Store only work contact information and operational context appropriate for project users.
+## Connect cloud evidence and AI
 
-## Local verification
+| Deployment & Recovery (Cloud) | AI Connections |
+| --- | --- |
+| ![Illustrated cloud provider overview](doc_assets/readme/cloud.png) | ![Illustrated overview of Rovo and external MCP client options](doc_assets/readme/ai.png) |
+| In Jira, open **Connect Cloud**, choose your provider and workload, then test and save the connection. Select the environment and run **Check live deployment**. Supported signals depend on the provider and workload. | Use **ChangeLens Assistant** in Rovo or copy the MCP URL from **AI Connections** and authorize it in a compatible client. Ask “What’s blocking this release?” and follow the evidence links. |
 
-Use Node.js 24 and run these from the ChangeLens directory.
+Cloud checks read provider-reported state. AI can explain the recorded context available to it. Release approval stays with an authorized human reviewer.
+
+[Cloud setup and signal coverage](docs/cloud-review.md) · [AI and MCP setup](docs/ai-connections.md) · [Bitbucket](docs/bitbucket.md) · [GitHub Actions](docs/github-actions.md)
+
+## See the proof on a real run
+
+> [!NOTE]
+> In the controlled checkout demo, the assertion **Checkout records exactly one charge** reproduced the original failure, passed on the fix, and passed on the candidate. The signed result appeared as **Verified** on that criterion in Jira. The overall release remained **Blocked** while separate checklist work was pending.
+
+Open **Replay a resolved incident → Acceptance criteria and proof → Open matching pipeline run** to trace the verdict to its source. In **Release Readiness**, use **View PDF** or **Download PDF** to capture the review.
+
+[Controlled Bitbucket run #6](https://bitbucket.org/one-atlas-tdnn/changelens-judge-controls/pipelines/results/6) · [Release rehearsal setup](docs/release-rehearsals.md) · [Release Passport](docs/release-passport.md)
+
+## Develop locally
+
+ChangeLens uses Forge Custom UI on the Jira project page and issue panel. Use Node.js 24 and run the following from the repository root.
 
 ~~~powershell
 npm.cmd ci
@@ -25,11 +55,7 @@ npm.cmd run check
 node --test test-intake/*.test.js test-intake/*.test.mjs test/*.test.mjs
 ~~~
 
-The separate [demo](demo/README.md) intentionally changes a simulated API contract. It uses local test data and does not establish live integration or customer impact.
-
-## Deploy to the development environment
-
-Use the authenticated Forge CLI and the registered app ID already in the manifest.
+For an authenticated Forge development environment:
 
 ~~~powershell
 forge.cmd whoami
@@ -37,23 +63,6 @@ forge.cmd lint
 forge.cmd deploy -e development
 ~~~
 
-If Forge requests an installation upgrade, target the existing development installation. After deployment, verify both Jira surfaces with a project administrator and a project viewer. Use the [acceptance checklist](docs/acceptance-and-team-checklist.md) and test with the integrations configured for that site.
+[Acceptance checklist](docs/acceptance-and-team-checklist.md) · [Integration permissions](docs/integration-review.md) · [Verification status](docs/verification-status.md)
 
-## Integration setup
-
-- [Postmark email intake](docs/email-intake.md)
-- [Bitbucket Cloud and signed PR linking](docs/bitbucket.md)
-- [Integration and permission boundaries](docs/integration-review.md)
-- [Release readiness](docs/release-readiness.md), [Pact](docs/pact-compatibility.md), and [Release Passport](docs/release-passport.md)
-- [Private note review](docs/private-note-review.md)
-
-## Forge LLM release brief
-
-Open **Forge LLM release brief** on a Jira issue and choose **Explain this release**. The brief reads evidence with the current user's access. The optional model prioritizes findings. Source links, owner, change and readiness come from the release record. With AI disabled or unavailable the same evidence remains accessible.
-
-An administrator can enable model usage with `forge variables set -e development CL_LLM_ENABLED true` and redeploy to development. The default is off. Enabling the manifest module requires an installation upgrade. Each explicit request with AI enabled can consume Forge LLM credits. [Atlassian module reference](https://developer.atlassian.com/platform/forge/manifest-reference/modules/llm/)
-
-**Ask ChangeLens** opens a shared question panel from Workspace or Diagram. Select any catalog entry and ask in your own words. The selected feature, its controls and supported permission-checked records provide context. Private note contents are excluded. Free-form answers use the same CL_LLM_ENABLED setting as the release brief.
-
-See [Release rehearsals and customer outcomes](docs/release-rehearsals.md) for the four CI checks, signed report setup and verified-deployment follow-up.
-"# ChangeLensD" 
+Support is available at [codetrix001@gmail.com](mailto:codetrix001@gmail.com).
