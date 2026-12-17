@@ -15,7 +15,7 @@ test('missing scanner access preserves verdict; no criteria avoids the external 
 });
 test('Today and the Rovo/MCP action use the same verdict reader',()=>{
   const read=file=>readFileSync(new URL('../'+file,import.meta.url),'utf8');
-  assert.match(read('src/index.js'),/getTodayCriteria: readVerdicts/);
+  assert.match(read('src/index.js'),/getTodayCriteria: async request => \{\s*const data\s*=\s*await readVerdicts\(request\)/);
   assert.match(read('src/rovo-action.js'),/await readVerdicts\(/);
   for(const module of ['rovo:mcp','rovo:agent'])assert.ok(read('manifest.yml').split(module+':')[1].split(/\n  [\w:]+:\n/)[0].includes('changelens-read-issue'));
 });
@@ -23,18 +23,22 @@ test('Today and the Rovo/MCP action use the same verdict reader',()=>{
 test('the assistant/tool action preserves the exact Today criteria and fails closed when Jira denies access',async()=>{
   const {registerHooks}=await import('node:module');
   const issue={id:'12',key:'TEST-12',fields:{project:{id:'7'}}};
-  let allowed=true, reads=0;
+  let allowed=true, reads=0, readMode='automatic';
   const request={context:{extension:{project:{id:'7'},issue:{id:'12',key:'TEST-12'}}},payload:{}};
   const today=await verdictView(request,async()=>({status:'found',criteria:[receipt]}),async()=>({rows:[]}));
   const deps=Symbol.for('changelens.test.verdict');
   globalThis[deps]={
+    aiProjectPolicy:async()=>({read:readMode}),
+    getReleaseOutcomes:async()=>({rows:[],partial:false}),
     readVerdicts:async req=>{reads++;assert.deepEqual(req.context.extension,request.context.extension);return today;},
     api:{asUser:()=>({requestJira:async()=>({status:allowed?200:403,ok:allowed,json:async()=>issue})})}
   };
   const hooks=registerHooks({resolve(spec,ctx,next){
     if(ctx.parentURL?.includes('/rovo-action.js')){
       const source=spec==='@forge/api'?"export const route=()=>'';export default globalThis[Symbol.for('changelens.test.verdict')].api":
-        spec.endsWith('/read-verdicts.js')?"export const {readVerdicts}=globalThis[Symbol.for('changelens.test.verdict')]":null;
+        spec.endsWith('/read-verdicts.js')?"export const {readVerdicts}=globalThis[Symbol.for('changelens.test.verdict')]":
+        spec.endsWith('/ai-actions-forge.js')?"export const {aiProjectPolicy}=globalThis[Symbol.for('changelens.test.verdict')]":
+        spec.endsWith('/outcomes-forge.js')?"export const {getReleaseOutcomes}=globalThis[Symbol.for('changelens.test.verdict')]":null;
       if(source)return {shortCircuit:true,url:'data:text/javascript,'+encodeURIComponent(source)};
     }
     return next(spec,ctx);
@@ -42,6 +46,9 @@ test('the assistant/tool action preserves the exact Today criteria and fails clo
   try {
     const {issueContext}=await import('../src/rovo-action.js');
     assert.deepEqual((await issueContext({issueKey:issue.key})).criteria,today.criteria);
+    readMode='manual';
+    assert.equal((await issueContext({issueKey:issue.key})).ok,false);
+    readMode='automatic';
     allowed=false;
     assert.equal((await issueContext({issueKey:issue.key})).ok,false);
     assert.equal(reads,1);

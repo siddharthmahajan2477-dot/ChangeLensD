@@ -1,6 +1,9 @@
+import { mountConnectionStatus } from './connection-status.js';
 import { categories, featureCount, filterCatalog, panelGroups, searchWords, suggestCatalogQuery } from './catalog.js';
 import { makeWorkspaceOverview } from './overview.js';
 import { mountWorkHome } from './work-home.js';
+import { mountChangeStatusSummary, mountProjectStatusSummary } from './change-status-summary.js';
+import { mountDailyChanges } from './daily-changes.js';
 import { mountDiagram } from './diagram.js';
 import { mapFeatures } from './diagram-catalog.js';
 import { mountCrm } from '../crm/ui.js';
@@ -110,9 +113,25 @@ export function mountFeatureWorkspace({ main, surface, otherSurface, getContext,
   dashboard.dataset.surface = surface;
   const hero = element('header', undefined, 'workspace-hero');
   hero.id = 'workspace-overview';
-  hero.append(element('h1', 'ChangeLens'));
+  const heading = element('h1', 'ChangeLens');
+  const logo = element('img', undefined, 'workspace-logo');
+  logo.src = './changelens-logo.png';
+  logo.alt = '';
+  logo.width = 56;
+  logo.height = 55;
+  heading.prepend(logo);
+  hero.append(heading);
   const project = main.querySelector('#project');
   if (project) { project.classList.add('workspace-context'); hero.append(project); }
+
+  let workHome;
+  function openConnection(action,feature) {
+    const back=diagramView?.connectionReturn(feature);
+    diagramView?.leave();
+    workHome?.openConnection(action,back);
+  }
+  const connectionStatus=invoke ? mountConnectionStatus(hero,invoke,openConnection) : null;
+  if (connectionStatus) invoke=connectionStatus.invoke;
 
   const navigator = element('nav', undefined, 'workspace-nav');
   navigator.setAttribute('aria-label', 'ChangeLens categories');
@@ -622,29 +641,46 @@ export function mountFeatureWorkspace({ main, surface, otherSurface, getContext,
     dashboard.append(additional);
   }
   main.replaceChildren(dashboard);
-  diagramView = mountDiagram({dashboard, hero, preview, crm, surface, invoke, getContext, otherSurface,
+  diagramView = mountDiagram({dashboard, hero, preview, crm, surface, invoke, getContext, otherSurface, connectionStatus, openConnection,
     activate: (name, detail) => openFeature(featureCatalog.get(name), detail, true),
     current: () => selectedFeature?.name,
     reset: () => { selectFeature(null, null, false); render(); },
     restore: placePreview});
-  if (invoke) syncCrm = mountWorkHome({hero,surface,invoke,openIssue:async (issueKey, feature) => {
+  const openHomeFeature = name => {
+    if (name === 'Optional CRM' && crm) return void crm.open();
+    if (featureCatalog.has(name)) return openFeature(featureCatalog.get(name), null, true);
+    if (mapFeatures.has(name)) diagramView.openByName(name);
+  };
+  if (invoke) workHome = mountWorkHome({
+    hero, surface, invoke,
+    openFeature: openHomeFeature,
+    onArea: area => { dashboard.dataset.homeArea = area; },
+    mountReports: anchor => {
+      const activity = mountDailyChanges(anchor, invoke, getContext);
+      const openReports = () => surface === 'issue'
+        ? otherSurface('Project Reports and Saved Baselines')
+        : openHomeFeature('Project Reports and Saved Baselines');
+      if (surface === 'issue' && otherSurface) {
+        mountChangeStatusSummary(activity, invoke, openReports, openHomeFeature);
+      } else {
+        activity.after(action('Open project report', openReports, 'workspace-secondary'));
+        mountProjectStatusSummary(activity,invoke);
+      }
+    },
+    openIssue:async (issueKey, feature) => {
     const context = await getContext?.().catch(() => null);
     const key = issueViewKey(context,issueKey);
     if (key && feature) {
       try { localStorage.setItem(key, JSON.stringify({name:feature, at:Date.now()})); } catch {}
     }
     await openIssue(issueKey);
-  },openFeature:name => {
-    if (name === 'Optional CRM' && crm) return void crm.open();
-    if (featureCatalog.has(name)) return openFeature(featureCatalog.get(name), null, true);
-    if (mapFeatures.has(name)) diagramView.openByName(name);
   }});
+  if (workHome) syncCrm=workHome.syncCrm;
   if (overview && surface === 'project') {
     const changes = overview.querySelector('details');
     if (changes) {
       changes.classList.add('cld-project-changes');
-      changes.open = true;
-      changes.querySelector('button')?.click();
+
     }
   }
   render();

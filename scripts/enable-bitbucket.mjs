@@ -7,7 +7,7 @@ if (!/^[A-Za-z0-9_-]{5,128}$/.test(clientId ?? '')) {
 const path = new URL('../manifest.yml', import.meta.url);
 const manifest = (await readFile(path, 'utf8')).replace(/\r\n/g, '\n');
 const resolver = '    - key: changelens-resolver\n      handler: index.handler\n';
-const permissions = '      backend:\n        - https://api.postmarkapp.com\n';
+const permissions = '      backend:\n        - address: https://api.postmarkapp.com\n';
 if ([resolver, permissions].some(block => manifest.split(block).length !== 2) ||
     /^providers:|^remotes:|changelens-bitbucket/m.test(manifest)) {
   throw new Error('The manifest already has OAuth configuration or changed structure. Review before merging Bitbucket settings.');
@@ -53,6 +53,6 @@ remotes:
 `;
 const updated = manifest
   .replace(resolver, resolver + '      providers:\n        auth:\n          - changelens-bitbucket\n')
-  .replace(permissions, permissions+'        - https://api.bitbucket.org\n        - https://bitbucket.org\n');
+  .replace(permissions, permissions+'        - address: https://api.bitbucket.org\n        - address: https://bitbucket.org\n');
 await writeFile(path, updated.trimEnd() + '\n' + provider, 'utf8');
 console.log('Bitbucket provider added to manifest.yml. Use Forge to configure the consumer secret.');

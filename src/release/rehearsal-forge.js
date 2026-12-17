@@ -1,3 +1,4 @@
+import {requestEvidenceNotice} from '../backend/evidence-notices.js';
 import api,{route,getAppContext} from '@forge/api';
 import {kvs,WhereConditions} from '@forge/kvs';
 import {createHash} from 'node:crypto';
@@ -13,7 +14,7 @@ const hash=s=>createHash('sha256').update(s).digest('hex');
 async function scope(context,edit){
  const id=String(context.extension?.issue?.id||'');
  if(!/^\d+$/.test(id))throw Error('Choose a Jira issue first.');
- const r=await api.asUser().requestJira(route`/rest/api/3/issue/${id}?fields=project`);
+ const r=await api.asUser().requestJira(route`/rest/api/3/issue/${id}?fields=project,status`);
  if(!r.ok)throw Error('Issue unavailable. Check Jira access.');
  const issue=await r.json();
  if(String(issue.fields.project.id)!==String(context.extension?.project?.id))throw Error('Project context changed.');
@@ -41,7 +42,7 @@ export async function todayCriteria({context,payload}, loadChecklist) {
  const criteria = checklist.checks.map((check,index) => ({
    name:check.name,...criterionReceipt({...check,id:String(index+1)},checklist,release,history)
  }));
- return {issueKey:issue.key,status:'found',commit:release?.target?.commit,criteria};
+ return {issueKey:issue.key,status:'found',commit:release?.target?.commit,runId:release?.target?.runId,criteria};
 }
 
 export async function rehearsal(request){
@@ -54,6 +55,7 @@ export async function rehearsal(request){
  if(p.action==='read')return list(prefix);
  if(p.action!=='import')throw Error('Unknown action.');
  const {policy}=await getReleasePolicy({context});
+ if(policy?.provider === 'github') throw Error('Signed rehearsal imports require a Bitbucket release policy.');
  if(!policy?.buildKey)throw Error('Configure the project build signing public key first.');
  const token=String(p.token||'').trim(),record=verifyEvidence(token,policy.buildKey);
  if(record.installationId!==getAppContext().installationAri.installationId||record.projectId!==String(issue.fields.project.id)||record.issueKey!==issue.key||record.repoUuid!==policy.repoUuid)throw Error('Report belongs to another release context.');
@@ -71,6 +73,7 @@ export async function rehearsal(request){
        || typeof runId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(runId)) throw Error('Invalid criterion binding.');
    value.binding = {snapshotId, checkId, runId};
    value.repoUuid = record.repoUuid;
+   value.signer = hash(policy.buildKey);
  }
  await kvs.set(prefix+String(9999999999999-at).padStart(13,'0')+':'+hash(token),value);
  return {saved:true};
@@ -107,7 +110,11 @@ async function followup(request,issue){
  if(p.action==='watch'){
    await kvs.set(watchKey(issue.id,p.accountId),{owner:context.accountId,at:new Date().toISOString()});return {saved:true};
  }
- if(p.action!=='publish'||!deployments.some(e=>e.eventId===p.eventId)||events.partial)throw Error('Choose a verified deployment with complete accessible history.');
+ if(p.action!=='publish'||!deployments.some(e=>e.eventId===p.eventId)||events.partial){
+   const requested=p.action==='publish' && await requestEvidenceNotice(issue,'fixed',[context.accountId],[context.accountId,p.accountId,p.eventId ?? null]).catch(()=>false);
+   if(requested) return {blocked:true,notification:'Requested'};
+   throw Error('Choose a verified deployment with complete accessible history.');
+ }
  const thread=await kvs.get('cl-thread:'+issue.id);
  if(!thread||!detail.account.contacts.some(c=>c.email?.toLowerCase()===thread.sender))throw Error('The verified email reporter must match a contact on this account.');
  if(typeof p.text!=='string'||!p.text.trim()||p.text.length>2700)throw Error('Enter an update of up to 2700 characters.');

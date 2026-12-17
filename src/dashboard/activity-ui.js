@@ -74,6 +74,7 @@ export function mountActivity(container, invoke, router) {
 
   refresh.addEventListener('click', async () => {
     refresh.disabled = true;
+    days = [];
     calendar.replaceChildren();
     details.replaceChildren();
     message.textContent = 'Loading Jira activity…';

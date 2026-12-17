@@ -55,8 +55,14 @@ export async function receiveReply(mail){
    return 'accepted';
  }
  const response=await api.asApp().requestJira(route`/rest/api/3/issue/${id}/comment`,{method:'POST',headers,body:JSON.stringify({body:{version:1,type:'doc',content:[{type:'paragraph',content:[{type:'text',text:'Email reply from verified intake sender'}]},{type:'paragraph',content:[{type:'text',text:mail.text.slice(0,12000)}]}]}})});
+ if (response.status === 429) {
+   await kvs.delete(key);
+   return 'unavailable';
+ }
  if(!response.ok)return 'unavailable';
- const comment=await response.json(),saved={state:'saved',commentId:comment.id};
+ const comment=await response.json();
+ if (!/^\d{1,20}$/.test(String(comment?.id ?? ''))) return 'unavailable';
+ const saved={state:'saved',commentId:String(comment.id)};
  await kvs.set(key,saved);
  if(mail.text.includes('[CL-PROMISE-')){
    const {capturePromiseReply}=await import('../release/rehearsal-forge.js');

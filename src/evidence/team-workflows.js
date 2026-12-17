@@ -1,3 +1,4 @@
+import {editSnapshot} from '../backend/edit-catalog.js';
 import api,{route} from '@forge/api';
 import {kvs,WhereConditions} from '@forge/kvs';
 import {randomUUID} from 'node:crypto';
@@ -38,7 +39,10 @@ export async function saveTeamAction({context,payload:p},loadRelease){
  if(p.kind==='blocker'){
    const blocker=await issue(p.key);
    if(blocker.id===root.id)throw Error('Choose a different blocker issue.');
-   await kvs.set('cl-blocker:'+root.fields.project.id+':'+root.id+':'+blocker.id,{from:root.id,blocker:blocker.id,text,at,actor});return {saved:true};
+   const key='cl-blocker:'+root.fields.project.id+':'+root.id+':'+blocker.id;
+   const previous=await kvs.get(key);
+   await kvs.set(key,{from:root.id,blocker:blocker.id,text,at,actor});
+   return {saved:true,[editSnapshot]:{key:'blocker:'+blocker.id,before:previous?.text ?? null,after:text}};
  }
  if(p.kind==='journey'){
    const release=await loadRelease();const run=release.ci;

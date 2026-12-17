@@ -1,3 +1,4 @@
+import { connectionAction, diagramConnection } from './connection-status.js';
 import { createRequestClient } from './request-client.js';
 import {projectBrief, issueBrief} from './work-brief.js';
 import { mapParts, mapFeatures, stickyFeature } from './diagram-catalog.js';
@@ -21,7 +22,7 @@ function button(label,fn,cls='') {
 function label(name,input) {
   const node=el('label',name); node.append(input); return node;
 }
-export function mountDiagram({ dashboard, hero, preview, crm, surface, invoke, getContext, activate, restore, current, reset, otherSurface }) {
+export function mountDiagram({ dashboard, hero, preview, crm, surface, invoke, getContext, activate, restore, current, reset, otherSurface, connectionStatus, openConnection }) {
   function handoff(name){if(surface==='project' && active)mode(false);return otherSurface(name);}
   const toolbar=el('div',null,'cld-toolbar'), tabs=el('div',null,'cld-tabs');
   const workspace=button('Workspace',()=>mode(false)), diagram=button('Diagram',()=>mode(true));
@@ -29,10 +30,7 @@ export function mountDiagram({ dashboard, hero, preview, crm, surface, invoke, g
   tabs.append(workspace,diagram);
   const reportButton=button('Report',()=>open('Project Reports and Saved Baselines'));
   for(const [node,id] of [[workspace,'workspace'],[diagram,'diagram'],[reportButton,'report'],[notesButton,'notes']])node.prepend(diagramIcon(id));
-  hero.querySelector('h1')?.prepend(diagramIcon('lens'));
-  const ask=button('Ask ChangeLens',toggleQuestionPanel);
-  ask.setAttribute('aria-expanded','false');
-  toolbar.append(tabs,ask,reportButton,notesButton);
+  toolbar.append(tabs,reportButton,notesButton);
   hero.append(toolbar);
   const root=el('section',null,'cld-root'), head=el('div',null,'cld-head'), title=el('h2','Feature map');
   const query=el('input'); query.type='search'; query.placeholder='Find a feature or action'; query.setAttribute('aria-label',query.placeholder);
@@ -48,27 +46,12 @@ export function mountDiagram({ dashboard, hero, preview, crm, surface, invoke, g
   const extra=el('div',null,'cld-extra'); dashboard.append(extra); extra.hidden=true;
   const issueRequests = createRequestClient(invoke);
   let active=false, selected='', issueKey='', busy=false, version=0, pageData=null, loadError='', draftTarget='', editorOpen=false;
-  const questionPanel=el('aside',null,'cld-question'), featureChoice=el('select'), question=el('textarea'), answer=el('div');
-  questionPanel.hidden=true;questionPanel.setAttribute('aria-label','Ask ChangeLens');
-  const askTitle=el('header'), dismiss=button('Close',()=>closeQuestions());
-  askTitle.append(el('h2','Ask ChangeLens'),dismiss);
-  featureChoice.append(new Option('Choose a feature',''));
-  for(const part of mapParts){
-    const group=el('optgroup');group.label=part.title;
-    for(const feature of part.features)group.append(new Option(feature.name,feature.name));
-    featureChoice.append(group);
-  }
-  question.rows=3;question.maxLength=1000;
-  answer.setAttribute('aria-live','polite');
-  const send=button('Ask',submitQuestion), jump=button('Open feature',()=>{const name=featureChoice.value;if(name){closeQuestions();open(name);}});
-  const actions=el('div',null,'cld-tabs');actions.append(send,jump);
-  questionPanel.append(askTitle,label('Feature',featureChoice),label('Your question',question),actions,answer);
   const brief=el('section',null,'cld-work-brief'), briefHome=el('div',null,'cld-brief-home');
   const briefHeader=el('header'), briefText=el('div');
   const reloadBrief=button('Refresh summary',loadBrief);
   briefHeader.append(el('h3','Your work summary'),reloadBrief);
   briefText.setAttribute('aria-live','polite');
-  brief.append(briefHeader,briefText);briefHome.append(brief);hero.append(briefHome,questionPanel);
+  brief.append(briefHeader,briefText);briefHome.append(brief);hero.append(briefHome);
   async function loadBrief(){
     reloadBrief.disabled=true;briefText.textContent='Reading visible Jira work…';
     try{
@@ -76,7 +59,7 @@ export function mountDiagram({ dashboard, hero, preview, crm, surface, invoke, g
         ?projectBrief(await invoke('getProjectReport',{timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'}))
         :issueBrief(...await Promise.all([invoke('getIssueContext'),invoke('getCurrentChecklist').catch(()=>null)]));
       const next=el('p');next.append(el('strong','Next up '));
-      if(result.feature)next.append(button(result.next,()=>{if(!questionPanel.hidden)closeQuestions();open(result.feature);}));
+      if(result.feature)next.append(button(result.next,()=>open(result.feature)));
       else if(result.key)next.append(button(result.next,async()=>{try{const {router}=await import('@forge/bridge');await router.open('/browse/'+encodeURIComponent(result.key));}catch{briefText.append(el('p','Could not open the Jira issue.'));}}));
       else next.append(result.next);
       briefText.replaceChildren(el('p',result.progress),next,el('small',result.coverage));
@@ -84,36 +67,6 @@ export function mountDiagram({ dashboard, hero, preview, crm, surface, invoke, g
     finally{reloadBrief.disabled=false;}
   }
   void loadBrief();
-  let requestNumber=0;
-  function changeQuestionFeature(name){
-    if(!mapFeatures.has(name))return;
-    featureChoice.value=name;answer.replaceChildren();question.value='';requestNumber++;send.disabled=false;
-  }
-  function closeQuestions(){briefHome.append(brief);questionPanel.hidden=true;ask.setAttribute('aria-expanded','false');ask.focus();}
-  function toggleQuestionPanel(){
-    if(!questionPanel.hidden){closeQuestions();return;}
-    const contextFeature=current()||selected;
-    if(contextFeature&&contextFeature!==featureChoice.value)changeQuestionFeature(contextFeature);
-    askTitle.after(brief);questionPanel.hidden=false;ask.setAttribute('aria-expanded','true');
-    (featureChoice.value?question:featureChoice).focus();
-  }
-  featureChoice.onchange=()=>{requestNumber++;answer.replaceChildren();question.value='';send.disabled=false;question.focus();};
-  async function submitQuestion(){
-    if(send.disabled)return;
-    if(!featureChoice.value||!question.value.trim()){answer.textContent='Choose a feature and enter your question.';return;}
-    const ticket=++requestNumber;send.disabled=true;answer.textContent='Reading feature context…';
-    try{
-      const result=await invoke('askChangeLens',{feature:featureChoice.value,question:question.value.trim()});
-      if(ticket!==requestNumber)return;
-      answer.replaceChildren(el('p',result.answer),el('small',(result.mode==='ai'?'':result.mode==='off'?'AI is off. Feature guide · ':'AI unavailable. Feature guide · ')+result.coverage));
-      if(result.facts){const records=el('details');records.append(el('summary','Visible records'),el('pre',JSON.stringify(result.facts,null,2)));answer.append(records);}
-    }catch{if(ticket===requestNumber)answer.textContent='Could not answer. Check access and try again.';}
-    finally{if(ticket===requestNumber)send.disabled=false;}
-  }
-  questionPanel.onkeydown=event=>{
-    if(event.key==='Escape'){event.preventDefault();closeQuestions();}
-    if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();void submitQuestion();}
-  };
   let issueOptions=[], projectKey='', contextError='';
   let atlasScroll=[0,0], workspaceY=0;
   const text=el('textarea');text.maxLength=1200;text.rows=4;
@@ -126,6 +79,33 @@ export function mountDiagram({ dashboard, hero, preview, crm, surface, invoke, g
   const message=el('p');message.setAttribute('role','status');
   const pin=button('Pin to Jira issue',saveNote);
   const noteEditor=el('div',null,'cld-paper');noteEditor.append(el('h3','New sticky note'),label('Attach to',target),label('Note',text),el('small','People who can read this Jira comment can read the note.'),pin,message);
+
+  let connectionRows=[];
+  function updateConnectionDot(card) {
+    const connection=diagramConnection(card.dataset.connectionFeature,connectionRows);
+    if (!connection) return;
+    const label=connection.name+' · '+connection.status;
+    const dot=card.querySelector('.cl-connection-indicator');
+    dot.dataset.connected=String(connection.connected);
+    card.title=card.dataset.connectionTitle+' · '+label;
+    card.setAttribute('aria-label',card.dataset.connectionLabel+' · '+label);
+    const explanation=card.parentElement?.querySelector(':scope > .cld-connection-controls > .cld-connection-state');
+    if (card.tagName==='STRONG' && explanation) explanation.textContent=connection.status;
+  }
+  function addConnectionDot(card,name) {
+    if (!connectionStatus || !diagramConnection(name,connectionRows)) return;
+    card.dataset.connectionFeature=name;
+    card.dataset.connectionTitle=card.title || name;
+    card.dataset.connectionLabel=card.getAttribute('aria-label') || name;
+    const dot=el('span',null,'cl-connection-indicator');
+    dot.setAttribute('aria-hidden','true');
+    card.append(dot);
+    updateConnectionDot(card);
+  }
+  connectionStatus?.subscribe(rows=>{
+    connectionRows=rows;
+    root.querySelectorAll('[data-connection-feature]').forEach(updateConnectionDot);
+  });
 
   let collapsed=new Set();
   function paintMap() {
@@ -142,6 +122,7 @@ export function mountDiagram({ dashboard, hero, preview, crm, surface, invoke, g
         top.prepend(diagramIcon(p.id));top.append(el('small',String(matches.length)));top.setAttribute('aria-expanded',String(!!term||!collapsed.has(p.id)));group.append(top);
         for(const f of matches) {
           const b=button(f.name,()=>open(f.name),'cld-leaf');b.dataset.name=f.name;b.dataset.status=f.status;b.title=f.status+' · '+f.name;b.setAttribute('aria-label',f.name+' · '+f.status);
+          addConnectionDot(b,f.name);
           if(!term&&collapsed.has(p.id))b.hidden=true;group.append(b);found++;
           if(term)for(const detail of f.details||[])if(detail.name.toLowerCase().includes(term))group.append(button(detail.name+' · '+detail.surface,()=>open(f.name,detail),'cld-sub'));
         }
@@ -162,6 +143,7 @@ export function mountDiagram({ dashboard, hero, preview, crm, surface, invoke, g
     const was=active;active=next;
     dashboard.classList.toggle('cld-enabled',active);root.hidden=!active;workspace.setAttribute('aria-pressed',String(!active));diagram.setAttribute('aria-pressed',String(active));
     if(active){
+      void connectionStatus?.refresh();
       const name=current()||selected;
       if(name)open(name);else overview(false);
     }else{
@@ -199,7 +181,6 @@ export function mountDiagram({ dashboard, hero, preview, crm, surface, invoke, g
   function open(name,detail) {
     const f=mapFeatures.get(name);if(!f)return;
     if(selected!==stickyFeature && name===stickyFeature && mapFeatures.has(selected))draftTarget=selected;
-    if(!questionPanel.hidden&&name!==featureChoice.value)changeQuestionFeature(name);
     selected=name;extra.hidden=true;
     if(active) {
       if(!atlas.hidden)atlasScroll=[root.scrollLeft,root.scrollTop];
@@ -210,12 +191,23 @@ export function mountDiagram({ dashboard, hero, preview, crm, surface, invoke, g
       const steps=el('div',null,'cld-steps');
       for(const p of (mapParts.indexOf(f.part)<5?mapParts.slice(0,5):mapParts.slice(5))){const b=button(p.title,()=>routeTarget(p.title),'cld-step');b.prepend(diagramIcon(p.id));b.dataset.category=p.id;b.setAttribute('aria-pressed',String(p===f.part));steps.append(b);}
       const branch=el('div',null,'cld-branch');
-      const node=el('strong',name);node.prepend(diagramIcon(f.part.id));branch.append(node);
+      const node=el('strong',name);node.prepend(diagramIcon(f.part.id));addConnectionDot(node,name);branch.append(node);
       const branches=el('div',null,'cld-links');
-      for(const link of relatedFeatures(name).slice(0,2)){
-        const child=button(link.title,()=>open(link.title));child.title=link.reason;branches.append(child);
+      const links = name === 'Replay a resolved incident'
+        ? [{ title: 'Release Readiness Dashboard', reason: 'Compare the recorded candidate with the current release target' }]
+        : relatedFeatures(name);
+      for(const link of links.slice(0,2)){
+        const child=button(link.title,()=>open(link.title));child.title=link.reason;addConnectionDot(child,link.title);branches.append(child);
       }
       if(branches.children.length)branch.append(branches);
+      const connection=connectionStatus && diagramConnection(name,connectionRows);
+      if (connection && openConnection) {
+        const action=connectionAction(connection);
+        const setup=button(action.label,()=>openConnection(action,name),'cld-connection-action');
+        const controls=el('div',null,'cld-connection-controls');
+        controls.append(el('small',connection.status,'cld-connection-state'),setup);
+        branch.insertBefore(controls,branches.parentElement===branch?branches:null);
+      }
       trail.append(steps,branch);
       if(f.details?.length) {
         const tools=el('details',null,'cld-actions');tools.append(el('summary','Feature actions · '+f.details.length));
@@ -300,7 +292,11 @@ export function mountDiagram({ dashboard, hero, preview, crm, surface, invoke, g
   query.addEventListener('input',paintMap);
   query.addEventListener('keydown',e=>{if(['Enter','ArrowDown'].includes(e.key)){e.preventDefault();const hit=atlas.querySelector('.cld-sub')||atlas.querySelector('.cld-leaf:not([hidden])');if(e.key==='Enter')hit?.click();else hit?.focus();}});
   root.addEventListener('keydown',e=>{
-    if(e.key==='Escape'&&!focus.hidden){e.preventDefault();overview(true);}
+    if (e.key === 'Escape' && !focus.hidden && !e.defaultPrevented &&
+        !e.target.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) {
+      e.preventDefault();
+      overview(true);
+    }
     if(['ArrowDown','ArrowUp'].includes(e.key)&&atlas.contains(e.target)){
       const choices=[...atlas.querySelectorAll('button:not([hidden])')],ix=choices.indexOf(e.target);
       if(ix>=0){e.preventDefault();choices[ix+(e.key==='ArrowDown'?1:-1)]?.focus();}
@@ -309,10 +305,28 @@ export function mountDiagram({ dashboard, hero, preview, crm, surface, invoke, g
   paintMap();root.hidden=true;focus.hidden=true;workspace.setAttribute('aria-pressed','true');diagram.setAttribute('aria-pressed','false');
   return {
     dock, leave:()=>mode(false), active:()=>active,
+    connectionReturn(feature){
+      if (!active) return null;
+      const name=feature||selected;
+      const search=query.value;
+      const position=[root.scrollLeft,root.scrollTop];
+      return ()=>{
+        mode(true);
+        if(name) {
+          if(selected!==name || focus.hidden) open(name);
+          windowHead.tabIndex=-1;
+          windowHead.focus({preventScroll:true});
+        } else {
+          query.value=search;
+          overview(false);
+          root.scrollTo(...position);
+          query.focus({preventScroll:true});
+        }
+      };
+    },
     search:()=>{overview(false);query.focus();},
     openByName:name=>{start();open(name);},
     sync(name){
-      if(!questionPanel.hidden&&name&&name!==featureChoice.value)changeQuestionFeature(name);
       if(active && name && name!==selected)open(name);
       if(!active){selected=name;extra.hidden=true;if(crm)crm.panel.hidden=true;}
     }

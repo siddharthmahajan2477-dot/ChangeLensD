@@ -1,3 +1,4 @@
+import {editSnapshot} from '../backend/edit-catalog.js';
 import api, { route } from '@forge/api';
 import { kvs, WhereConditions } from '@forge/kvs';
 import { subscriptionKey, validateSettings, validateSubscription, processSubscription, attemptPrefix } from './core.mjs';
@@ -34,8 +35,10 @@ export async function setSelfReminderPreferences({payload,context}) {
   if (settings.enabled && settings.escalationRecipient &&
       !(await escalationAllowed(api.asUser(), projectId, settings.escalationRecipient))) throw new Error('Select a configured project approver.');
   // Only the trusted current user and current project are used, never user-selected IDs.
+  const previous=await kvs.get(subscriptionKey(accountId,projectId));
+  const comparable=value=>value && [value.enabled,value.timeZone,value.windowDays,value.escalationRecipient || null];
   await kvs.set(subscriptionKey(accountId,projectId),{...settings,accountId,projectId});
-  return {status:'saved',enabled:settings.enabled};
+  return {status:'saved',enabled:settings.enabled,[editSnapshot]:{before:comparable(previous) ?? null,after:comparable(settings)}};
 }
 function mapIssue(issue) {
   const f=issue?.fields ?? {};

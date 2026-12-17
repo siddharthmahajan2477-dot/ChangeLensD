@@ -24,7 +24,7 @@ async function inspect(target,account) {
     }
     if (response.status !== 200 || Number(response.headers.get('content-length'))>512000 ||
         /json|html/i.test(response.headers.get('content-type')||'')) return unavailable();
-    return scanDiff(await response.text());
+    return {...scanDiff(await response.text()),review:{title:pr.title,state:pr.state,commit:pr.commit,approvals:pr.approvals,changesRequested:pr.changesRequested}};
   } catch {return unavailable();}
 }
 export async function getLinkedWarnings({context,payload}) {

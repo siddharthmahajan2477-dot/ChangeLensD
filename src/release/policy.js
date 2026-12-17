@@ -1,4 +1,6 @@
 const slug = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
+const positiveId = /^[1-9]\d{0,15}$/;
+const githubRepo = /^(?!\.{1,2}$)[a-zA-Z0-9_.-]{1,100}$/;
 const sha = /^[a-f\d]{40}$/i;
 const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const ref = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,149}$/;
@@ -11,39 +13,59 @@ export const canonicalUuid = value => typeof value === 'string' && uuid.test(val
 
 export function validateReleasePolicy(value) {
   const label = /^[^\r\n\u0000-\u001f]{1,100}$/;
+  const provider = value?.provider ?? 'bitbucket';
+  if (!['bitbucket', 'github'].includes(provider)) throw new Error('Choose a supported CI provider.');
+  const github = provider === 'github';
   const repoUuid = canonicalUuid(value?.repoUuid);
-  const minTests = Number(value?.minTests);
+  const minTests = github ? null : Number(value?.minTests);
   const maxAgeHours = Number(value?.maxAgeHours);
-  if (!repoUuid || !Number.isSafeInteger(minTests) || minTests < 1 || minTests > 100000 ||
-      !Number.isSafeInteger(maxAgeHours) || maxAgeHours < 1 || maxAgeHours > 168) {
+  if (!Number.isSafeInteger(maxAgeHours) || maxAgeHours < 1 || maxAgeHours > 168) {
+    throw new Error('Enter an evidence age limit of 1–168 hours.');
+  }
+  if (!github && (!repoUuid || !Number.isSafeInteger(minTests) || minTests < 1 || minTests > 100000)) {
     throw new Error('Enter the repository UUID, at least one passing test, and an evidence age limit of 1–168 hours.');
   }
-  const branch = field(value.branch, ref, 'Bitbucket branch');
-  if (branch.includes('..') || branch.endsWith('/') || branch.includes('//')) throw new Error('Enter a valid Bitbucket branch.');
+  const branch = field(value.branch, ref, github ? 'GitHub branch' : 'Bitbucket branch');
+  if (branch.includes('..') || branch.endsWith('/') || branch.includes('//')) throw new Error('Enter a valid release branch.');
   const pactMode = value.pactMode ?? 'off';
   if (!['off', 'advisory', 'required'].includes(pactMode)) throw new Error('Choose a supported Pact compatibility mode.');
   const passportEnabled = value.passportEnabled === true;
+  if (github && !passportEnabled && value.buildKey) throw new Error('GitHub uses the build signing key with Release Passport.');
   const trust = passportEnabled ? {
     buildKey: validatePublicKey(value.buildKey),
     deploymentKey: validatePublicKey(value.deploymentKey),
     rolloutKey: validatePublicKey(value.rolloutKey)
-  } : null;
-  if (trust && new Set(Object.values(trust)).size !== 3) throw new Error('Use separate signing keys for build, deployment and rollout.');
+  } : (value.buildKey === undefined || value.buildKey === '' ? null : { buildKey: validatePublicKey(value.buildKey) });
+  if (passportEnabled && new Set(Object.values(trust)).size !== 3) throw new Error('Use separate signing keys for build, deployment and rollout.');
   return {
     workspace: field(value.workspace, slug, 'workspace slug'),
-    repository: field(value.repository, slug, 'repository slug'),
-    repoUuid, branch, minTests, maxAgeHours,
+    repository: field(value.repository, github ? githubRepo : slug, 'repository slug'),
+    ...(github ? {
+      provider,
+      githubRepoId: field(value.githubRepoId, positiveId, 'GitHub repository ID'),
+      githubJobName: field(value.githubJobName, label, 'GitHub job name')
+    } : { repoUuid }),
+    branch, minTests, maxAgeHours,
     environment: field(value.environment, label, 'release environment'),
-    selector: field(value.selector, label, 'custom pipeline name'),
-    stepName: field(value.stepName, label, 'pipeline step name'),
-    configSource: field(value.configSource, /^[a-zA-Z][a-zA-Z0-9_-]{0,59}$/, 'Bitbucket repository configuration source'),
+    selector: field(value.selector, github ? positiveId : label, github ? 'GitHub workflow ID' : 'custom pipeline name'),
+    stepName: field(value.stepName, label, 'CI test step name'),
+    ...(!github ? { configSource: field(value.configSource, /^[a-zA-Z][a-zA-Z0-9_-]{0,59}$/, 'Bitbucket repository configuration source') } : {}),
     requireConsumerReview: value.requireConsumerReview === true,
     pactMode, pactEnvironment: pactMode === 'off' ? '' : field(value.pactEnvironment, label, 'Pact environment name'),
     passportEnabled, ...(trust ?? {})
   };
 }
 
-export function validateReleaseTarget(value) {
+export function validateReleaseTarget(value, provider = 'bitbucket') {
+  if (provider === 'github') {
+    return {
+      provider,
+      commit: field(value?.commit, sha, 'full commit SHA').toLowerCase(),
+      runId: field(value?.runId, positiveId, 'GitHub Actions run ID'),
+      stepId: field(value?.stepId, positiveId, 'GitHub Actions job ID'),
+      ...(value?.pullRequest ? { pullRequest: field(value.pullRequest, positiveId, 'GitHub pull request number') } : {})
+    };
+  }
   const runId = canonicalUuid(value?.runId);
   const stepId = canonicalUuid(value?.stepId);
   if (!runId || !stepId) throw new Error('Enter the Bitbucket pipeline and step UUIDs.');

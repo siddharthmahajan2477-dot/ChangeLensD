@@ -18,12 +18,16 @@ Enable **Require an artifact-bound Release Passport** in the project release pol
 ## Build, approve and deploy
 
 1. CI produces the artifact. Use the exact digest returned by the trusted build or registry. Construct a JSON statement with `kind: "build"`, a UTC ISO timestamp `at`, and `subject` fields `installationId`, `projectId`, `issueKey`, `commit`, `repoUuid`, `runId`, `artifact` (SHA-256 digest with the `sha256:` prefix), and `environment`. Sign it with `node scripts/sign-release-evidence.mjs build.json` and the build key in `CL_EVIDENCE_PRIVATE_KEY`.
-2. The engineer saves the commit, Bitbucket IDs, artifact digest and signed build statement in the Jira issue panel. A separate approver reviews and approves readiness. The approver reloads the view and issues the passport.
+2. The engineer saves the commit, selected CI provider IDs, artifact digest and signed build statement in the Jira issue panel. A separate approver reviews and approves readiness. The approver reloads the view and issues the passport.
 3. Immediately before deployment, resolve the **actual** artifact from the registry or trusted deployment input and assemble the expected subject independently. Use `node scripts/verify-release-passport.mjs passport.txt actual-subject.json` with the pinned `CL_PASSPORT_PUBLIC_KEY`. Stop the deployment on nonzero exit. The passport lasts at most ten minutes, bounded by CI and build evidence freshness.
 
 This signed-check step is offline. ChangeLens rechecks live evidence when issuing the passport. An already issued passport can remain valid until its expiry, so request it just before use. The signature proves that the configured builder attested to the digest. It does not independently prove build sandboxing, reproducibility, or a SLSA level.
 
+For GitHub, the release subject uses `provider: "github"` and the numeric repository ID as a string in `repoId`. The Actions run ID is a string in `runId`. Bitbucket subjects retain `repoUuid` and the pipeline UUID in `runId`.
+
 ## Record actual outcomes
+
+Use the [common CI deployment receipt command](deployment-receipts.md) to sign and send the actual deployment result.
 
 Use `forge.cmd webtrigger create --functionKey cl-release-outcome` for the intended installation. Send the signed envelope as the raw POST body. The service accepts matching signed events, deduplicates retries and rejects conflicting event IDs.
 

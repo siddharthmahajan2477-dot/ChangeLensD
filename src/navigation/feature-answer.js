@@ -40,6 +40,11 @@ async function currentFacts(f, context, ops) {
    const r=await ops.getReminderHistory(req);return {recentAttempts:(r.rows||[]).map(x=>({issue:x.issueKey,status:x.status}))};
  }
  if(!issue)return null;
+ if (['Signed Deployment and Rollback Records','Environment and deployed-build lookup','Argo Canary Verification'].includes(name)) {
+   const result = await ops.getReleaseOutcomes(req);
+   return {partial:result.partial,rows:result.rows.slice(0,5).map(event=>({state:event.state,at:event.at,environment:event.subject.environment,
+     commit:event.subject.commit,artifact:event.subject.artifact,restored:event.restored,approval:event.approval,source:event.runUrl}))};
+ }
  if(Object.hasOwn(rehearsals,name)||name===followupName){
    const data=await ops.rehearsal({context,payload:{feature:name,action:'read'}});
    return name===followupName?{deployments:data.deployments.length,customerReplies:data.replies.length,partial:data.partial}:{runs:data.rows.map(r=>({at:r.at,result:r.result})),partial:data.partial};

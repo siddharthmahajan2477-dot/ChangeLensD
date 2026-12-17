@@ -1,4 +1,6 @@
 import { journal, requestDigest } from '../backend/review-journal.js';
+import { acquireLease } from '../backend/storage-lease.js';
+import { persistDeploymentOutcome } from './deployment-store.js';
 import { createHash } from 'node:crypto';
 import api, { getAppContext, route } from '@forge/api';
 import { kvs, WhereConditions } from '@forge/kvs';
@@ -60,29 +62,23 @@ export async function receiveReleaseOutcome(request) {
         snapshot.policy.deploymentKey !== policy.deploymentKey || snapshot.policy.rolloutKey !== policy.rolloutKey ||
         Date.parse(event.at) < Date.parse(approval.at)) return deny;
     const deploymentKey = `cl-deployment-proof:${issue.id}:${hash([event.approval, event.deploymentId])}`;
+    const key = eventsPrefix(issue.id) + hash([event.kind, event.approval, event.deploymentId, event.eventId]);
     if (event.kind === 'deployment') {
       let checked;
       try { checked = checkDeploymentPassport(signed.passport, env.CL_PASSPORT_PUBLIC_KEY, event.subject, Date.parse(event.startedAt)); }
       catch { return deny; }
       if (checked.approval !== event.approval || checked.policy !== snapshot.policyVersion ||
           Date.parse(event.startedAt) < Date.parse(checked.issuedAt)) return deny;
-      if (event.state === 'deployed') {
-        const proof = { subject: event.subject, approved: event.approval, startedAt: event.startedAt, deployedAt: event.at };
-        if (!(await persistOnce(deploymentKey, proof))) return deny;
-      } else if (event.state === 'rolled-back') {
-        const proof = await kvs.get(deploymentKey);
-        if (!proof || proof.startedAt !== event.startedAt || Date.parse(event.at) < Date.parse(proof.deployedAt)) return deny;
-      }
+      const recorded = await persistDeploymentOutcome(kvs, key, deploymentKey, event, {
+        acquireLease,
+        recordRollback: (key, value) => journal({accountId:'deployment-key:' + hash(policy.deploymentKey), extension:{project:{id:projectId}}},
+          'signedRollback', 'recorded', requestDigest(value), {key, value})
+      });
+      if (!recorded) return deny;
     } else {
       const proof = await kvs.get(deploymentKey);
-      if (!proof || Date.parse(event.at) < Date.parse(proof.deployedAt)) return deny;
+      if (!proof || Date.parse(event.at) < Date.parse(proof.deployedAt) || !await persistOnce(key, event)) return deny;
     }
-    const key = eventsPrefix(issue.id) + hash([event.kind, event.approval, event.deploymentId, event.eventId]);
-    if (event.kind === 'deployment' && event.state === 'rolled-back') {
-      const actor = 'deployment-key:' + hash(policy.deploymentKey);
-      await journal({accountId:actor, extension:{project:{id:projectId}}}, 'signedRollback',
-        'recorded', requestDigest(event), {key, value:event});
-    } else if (!await persistOnce(key,event)) return deny;
     if(event.kind==='deployment'&&event.state==='deployed'){
       const {notifyPromiseOwners}=await import('./rehearsal-forge.js');
       await notifyPromiseOwners(issue.id,projectId,event);

@@ -1,3 +1,4 @@
+import {editSnapshot} from '../backend/edit-catalog.js';
 import {acquireLease} from '../backend/storage-lease.js';
 import {kvs} from '@forge/kvs';
 import {permitsIntake, prepareIntakeGrant, saveIntakeGrant} from '../backend/project-grant.js';
@@ -42,11 +43,12 @@ export async function saveIntakeConfig({ payload, context }) {
   const lease = 'cl-system:intake:' + projectId + ':writer';
   await acquireLease(lease);
   try {
+    const previous=await getIntakeConfig({context});
     await prepareIntakeGrant(projectId, rule);
     const response = await api.asUser().requestJira(route`/rest/api/3/project/${projectId}/properties/changelens-intake-event-v1`, { method: 'PUT', headers: jsonHeaders, body: JSON.stringify(rule) });
     if (!response.ok) return { status: 'rejected', message: `Jira rejected intake configuration (HTTP ${response.status}). Project administrator permission may be required.` };
     await saveIntakeGrant(projectId, rule);
-    return { status: 'saved' };
+    return { status: 'saved', [editSnapshot]:{before:previous.config ?? null,after:rule} };
   } finally { await kvs.delete(lease); }
 }
 export async function getIntakeConfig({ context }) {

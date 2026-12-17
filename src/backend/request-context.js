@@ -1,3 +1,4 @@
+import {captureEdit} from './edit-receipts.js';
 import {kvs} from '@forge/kvs';
 import {acquireLease} from './storage-lease.js';
 import {auditedOperation, auditedWrite, requestDigest} from './review-journal.js';
@@ -28,14 +29,18 @@ const fields = Object.fromEntries(Object.entries({
  discoverLinkedCandidates:[],notifyCurrentAssignee:[],createSubtask:['issueType','summary','dueDate','assignee'],
  submitChange:['issueType','summary','service','reason','priority','assignee','deadline','evidence','changeReference','duplicateReview'],
  saveReview:['kind','checks','target','baseCommentId','decision','reason'],addEvidenceReport:['test','status','reference','notes','revision','environment'],
- saveReleaseTarget:['commit','runId','stepId','buildAttestation','artifact'],
- saveReleasePolicy:['workspace','repository','repoUuid','branch','environment','selector','stepName','configSource','minTests','maxAgeHours','requireConsumerReview','passportEnabled','buildKey','deploymentKey','rolloutKey','pactMode','pactEnvironment'],
+ saveReleaseTarget:['commit','runId','stepId','buildAttestation','artifact','pullRequest'],
+ saveReleasePolicy:['provider','githubRepoId','githubJobName','workspace','repository','repoUuid','branch','environment','selector','stepName','configSource','minTests','maxAgeHours','requireConsumerReview','passportEnabled','buildKey','deploymentKey','rolloutKey','pactMode','pactEnvironment'],
  saveWorkflowSettings:['rules','approvers'],saveChecklistTemplate:['checks'],saveIntakeConfig:['enabled','scope','issueTypeIds'],
  setSelfReminderPreferences:['enabled','timeZone','windowDays','escalationRecipient'],retryRateLimitedReminder:['id'],
  requestReviewEvidence:['checks','context'],getBitbucketContext:['kind','workspace','repository','number','commit'],
  issueReleasePassport:['digest'],lookupReportedIssue:['issueKey'],getConfluencePage:['pageId'],
  getGraphPullRequests:[],acknowledgeOwnership:[],getOwnerAcknowledgement:[],getIntakeReceipt:[],getIntakeConfig:[],
  getReminderHistory:[],getSelfReminderPreferences:[],getReleasePolicy:[],checkReleaseConnection:[],
+ getAiPolicy:[],saveAiConnectionPolicy:['read','comment'],getAiIssueActivity:['issueKey'],approveAiComment:['issueKey','draftId'],
+ saveAppSailRunBinding:['environment','publicKey'],getCloudConnections:[],manageCloudConnection:['action','provider','environment','config','expectedVersion'],
+ saveCloudHealth:['environment','endpoint'],getCloudReview:['issueKey','environment','live','health'],
+ requestCloudRollback:['issueKey','environment','receipt'],approveCloudRollback:['issueKey','environment','requestId'],cancelCloudRollback:['issueKey','environment','requestId'],recordCloudReview:['issueKey','environment','receipt','digest','revision'],
  getReleaseReadiness:[],getReleaseOutcomes:[],explainRelease:[],getIssueDuplicateReview:[],getEmailRecovery:[],
  getOperationalTrends:[],emailThreadStatus:[],exportReleaseApprovals:[],
  getDiagramActivity:['issueKey'],saveDiagramSticky:['target','content','issueKey'],
@@ -45,15 +50,15 @@ const fields = Object.fromEntries(Object.entries({
  createPrivateNote:['recipient','envelope','hours'],openPrivateNote:['code','verifier'],
  revokePrivateNote:['code'],getPrivateNoteHistory:['code'],saveConfluenceProposal:['pageId','version','reviewer','text'],
  getConfluenceProposal:['code'],approveConfluenceProposal:['code'],publishConfluenceProposal:['code','confirmed'],
- getLinkedWarnings:['issueKey'],getTodayCriteria:['issueKey'],getConnectionSettings:[],verifyConnectionIssue:['issueKey','provider'],getCurrentChecklist:[],getSetup:[],getIssueTimeline:[],getRecentIssues:[],getOperationalReviews:[],
+ getTaskIssues:['mine','cursor'],getTaskRelease:['issueKey'],reviewUpdate:['issueKey'],reviewProjectUpdates:['cursor'],notifyProjectIssueUpdate:['issueKey','token'],notifyReviewedChanges:['issueKey','token'],getLinkedWarnings:['issueKey'],getTodayCriteria:['issueKey'],getChangeSummaryCriteria:[],authorizeBitbucket:[],getConnectionSettings:[],verifyConnectionIssue:['issueKey','provider'],getCurrentChecklist:[],getSetup:[],getIssueTimeline:[],getRecentIssues:[],getOperationalReviews:[],
  getEvidenceReports:[],getRemoteLinks:[],getSubtaskTypes:[],getChecklistTemplate:[],getWorkflowSettings:[],
  getActionTracking:[],getIssueContext:[],getEvidenceAttachments:[],getConsumerReadiness:[],
- askChangeLens:['feature','question'],approveReleaseSnapshot:['digest'],getServiceSources:['key'],
+ askChangeLens:['feature','question','issueKey'],approveReleaseSnapshot:['digest'],getServiceSources:['key'],
  publishReporterUpdate:['text'],getProjectReport:['timeZone','saveBaseline'],rehearsal:['feature','action','accountId','eventId','text','token'],
  exceptionSettings:['enabled'],saveReviewLink:['kind','url','summary','owner','pageId','id','outcome'],listReviewLinks:['kind'],
- saveTeamAction:['kind','key','text','id'],teamActionView:['kind'],getProjectActivity:['timeZone']
+ saveTeamAction:['kind','key','text','id'],teamActionView:['kind'],getProjectActivity:['timeZone','range']
 }).map(([name,keys])=>[name,new Set(keys)]));
-const adminOperations = new Set(['saveWorkflowSettings','saveChecklistTemplate','saveReleasePolicy','saveIntakeConfig']);
+const adminOperations = new Set(['saveWorkflowSettings','saveChecklistTemplate','saveReleasePolicy','saveIntakeConfig','saveAiConnectionPolicy','manageCloudConnection','saveAppSailRunBinding','saveCloudHealth']);
 async function access(context,name,data){
  const project=context?.extension?.project?.id,issue=context?.extension?.issue?.id;
  if(!context?.accountId||!project)invalid();
@@ -114,7 +119,11 @@ export function guardedOperations(operations){
   const separate = await admit(request.context,Object.keys(raw).some(k=>reservedFlags.has(k)),id);
   if (separate && write && name !== 'jiraCrm') invalid();
   return inStorageSession(separate ? isolatedStore(request.context) : kvs,async () => {
-    const perform = () => run({...request,payload:data});
+    const perform = async () => {
+      const result=await run({...request,payload:data});
+      if(write && !separate) await captureEdit(name,request.context,result,id,data);
+      return result;
+    };
     if (separate || !auditedOperation(name,data)) return perform();
     const operation = name === 'jiraCrm' ? name + ':' + data.action : name;
     return auditedWrite(request.context,operation,requestDigest(data),id,perform,async result => {
@@ -136,7 +145,13 @@ export function guardedOperations(operations){
  };
  return Object.fromEntries(Object.entries(protectedOps).map(([name,run])=>[name,async req=>{
   const deadline = performance.now() + 25 + Math.random() * 40;
-  try{return await run(req);}catch{throw Error('Request could not be completed. Refresh and try again.');}
+  try {
+    return await run(req);
+  } catch (error) {
+    // Forge consumes this signal to start external OAuth consent.
+    if (error?.name === 'NEEDS_AUTHENTICATION_ERR') throw error;
+    throw Error('Request could not be completed. Refresh and try again.');
+  }
   finally {
     const remaining = deadline - performance.now();
     if (remaining > 0) await new Promise(resolve => setTimeout(resolve, Math.ceil(remaining)));

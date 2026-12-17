@@ -17,16 +17,29 @@ export function mountRehearsal(host,name,invoke,openFeature){
  const proof = el('section');
  if (incident) {
    proof.setAttribute('aria-label', 'Current criterion verdicts');
-   host.prepend(proof);
+   const panel = el('div');
+   panel.className = 'workspace-incident-review';
+   function section(label, ...content) {
+     const details = el('details');
+     details.append(el('summary', label), ...content);
+     return details;
+   }
+   panel.append(
+     section('Acceptance criteria and proof', proof),
+     section('Import signed CI report', form),
+     section('Recorded run history', refresh, output),
+     status
+   );
+   host.append(panel);
  }
  function paintCriteria(checklist, release, history) {
-   proof.replaceChildren(el('h3', 'Acceptance criteria and proof'));
+   proof.replaceChildren();
    if (checklist?.status !== 'found') {
      proof.append(el('p', checklist?.status === 'none' ? 'Save a checklist to review its criteria here.' : 'Current checklist unavailable. Review its saved state.'));
    } else if (!release) {
      proof.append(el('p', 'Release target unavailable. Refresh after checking access.'));
    } else {
-     if (release.target) proof.append(el('p', 'Current candidate � ' + release.target.commit));
+     if (release.target) proof.append(el('p', 'Current candidate · ' + release.target.commit));
      checklist.checks.forEach((check, index) => {
        const receipt = criterionReceipt({...check, id:String(index + 1)}, checklist, release, history);
        const card = el('article');
@@ -54,7 +67,7 @@ export function mountRehearsal(host,name,invoke,openFeature){
  async function load(){
    const sequence = ++loadSequence;
    refresh.disabled=true;
-   if (incident) proof.replaceChildren(el('p', 'Loading current criteria�'));
+   if (incident) proof.replaceChildren(el('p', 'Loading current criteria…'));
    try{
      const [r,release,checklist]=await Promise.all([
        call('read'),
@@ -62,11 +75,11 @@ export function mountRehearsal(host,name,invoke,openFeature){
        incident ? invoke('getCurrentChecklist').catch(()=>null) : null
      ]);
      if (sequence !== loadSequence) return;
+     const expandedRuns = new Set(
+       Array.from(output.querySelectorAll('details[open]'), run => run.dataset.run)
+     );
      output.replaceChildren();
-     if (incident) {
-       paintCriteria(checklist, release, r);
-       output.append(el('h3', 'Recorded run history'));
-     }
+     if (incident) paintCriteria(checklist, release, r);
      if(customer){
        account.replaceChildren(...r.accounts.map(a=>new Option(a.name,a.id)));
        deployment.replaceChildren(...r.deployments.map(d=>new Option(d.at+' · '+d.artifact,d.id)));
@@ -77,9 +90,18 @@ export function mountRehearsal(host,name,invoke,openFeature){
      }else{
        if(!r.rows.length)output.append(el('p','No signed runs recorded for this issue.'));
        for(const row of r.rows){
-         const article=el('article'),source=el('button','Open CI run');
+         const article = el(incident ? 'details' : 'article');
+         const source = el('button', 'Open CI run');
+         const actions = el('div');
+         actions.className = 'workspace-rehearsal-actions';
+         source.type = 'button';
+         actions.append(source);
+         if (incident) {
+           article.dataset.run = JSON.stringify([row.source, row.at, row.reference]);
+           article.open = expandedRuns.has(article.dataset.run);
+         }
          source.onclick=async()=>{const {router}=await import('@forge/bridge');await router.open(row.source);};
-         article.append(el('h4',row.result),el('p',row.reference+' · '+row.at));
+         article.append(el(incident ? 'summary' : 'h4', row.result), el('p', row.reference + ' · ' + row.at));
          if (name === 'Replay a resolved incident' && row.protocol === 'incident-assertion-v1') {
            const candidate = row.steps.find(step => step.stage === 'candidate');
            const explanations = {
@@ -88,7 +110,7 @@ export function mountRehearsal(host,name,invoke,openFeature){
              'Regression reproduced on candidate': 'The reviewed assertion reproduced the failure on this candidate. Review the failing run.',
              'Candidate passed regression check': 'The check reproduced the original failure and passed on the fixed and candidate commits.'
            };
-           article.append(el('p', explanations[row.result]), el('p', 'Recorded candidate � ' + candidate.commits[0]));
+           article.append(el('p', explanations[row.result]), el('p', 'Recorded candidate · ' + candidate.commits[0]));
          }
          const list=el('ol');for(const step of row.steps){
            const li=el('li',step.stage+' · '+step.result+' · '+step.commits.join(' / ')+(step.artifact?' · '+step.artifact:''));
@@ -98,7 +120,15 @@ export function mountRehearsal(host,name,invoke,openFeature){
            }
            list.append(li);
          }
-         article.append(list,source);output.append(article);
+         article.append(list);
+         if (incident && row.protocol === 'incident-assertion-v1') {
+           const review = el('button', 'Review release readiness');
+           review.type = 'button';
+           review.onclick = () => openFeature('Release Readiness Dashboard');
+           actions.append(review);
+         }
+         article.append(actions);
+         output.append(article);
        }
      }
      if(r.partial)output.append(el('small','Showing a limited history.'));
@@ -115,7 +145,7 @@ export function mountRehearsal(host,name,invoke,openFeature){
   const draft=JSON.stringify([account.value,deployment.value,message.value]);
   if(customer&&preview!==draft){preview=draft;status.textContent='Send to the verified reporter for '+(account.selectedOptions[0]?.text||'this account')+': '+message.value;submit.textContent='Confirm and send email';return;}
   submit.disabled=true;
-  try{await call(customer?'publish':'import',{accountId:account.value,eventId:deployment.value,text:customer?message.value:undefined,token:customer?undefined:message.value});message.value='';status.textContent=customer?'Provider accepted the update.':'Verified run saved.';await load();}
+  try{const result=await call(customer?'publish':'import',{accountId:account.value,eventId:deployment.value,text:customer?message.value:undefined,token:customer?undefined:message.value});if(result?.blocked){status.textContent='Customer update blocked. Verify the deployment before retrying. Jira notification: '+result.notification;return;}message.value='';status.textContent=customer?'Provider accepted the update.':'Verified run saved.';await load();}
   catch(err){status.textContent=err.message||'Could not save.';}finally{preview=null;submit.textContent=customer?'Review email':'Save verified run';submit.disabled=false;}
  };
  const related={'Replay a resolved incident':'Jira Change Timeline','Rehearse rollout and rollback':'Artifact-Bound Release Passport','Rehearse a customer promise':'Consumer Readiness','Test two changes together':'Bitbucket Pipelines Test Evidence',[followupName]:'Optional CRM'}[name];

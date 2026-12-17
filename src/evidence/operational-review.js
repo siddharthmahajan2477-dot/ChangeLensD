@@ -55,15 +55,40 @@ export function operationalReview(input, approvedReviewer, now) {
     ({ type: 'paragraph', content: [{ type: 'text', text }] })) } };
 }
 
+function paragraphs(comment) {
+  return comment?.body?.type === 'doc' && Array.isArray(comment.body.content)
+    ? comment.body.content.map(item => item?.type === 'paragraph' && Array.isArray(item.content)
+      ? item.content.map(child => child?.type === 'text' ? child.text ?? '' : '').join('') : '')
+    : [];
+}
+
+export function openExceptions(data) {
+  if (!Array.isArray(data?.comments)) throw new Error('Jira did not return the review comments.');
+  const seen = new Set();
+  const rows = [];
+  const comments = data.comments.filter(comment => Number.isFinite(Date.parse(comment?.created)))
+    .sort((a, b) => Date.parse(b.created) - Date.parse(a.created));
+  for (const comment of comments) {
+    const [title, kind, referenceLine, state, owner, reason, reviewDate] = paragraphs(comment);
+    if (title !== marker || kind !== reviewKinds.workaround.label || !referenceLine?.startsWith('Reference: ')) continue;
+    const reference = referenceLine.slice('Reference: '.length);
+    if (!reference || seen.has(reference)) continue;
+    seen.add(reference);
+    if ((comment.updated && Date.parse(comment.updated) !== Date.parse(comment.created)) ||
+        !owner?.startsWith('Responsible owner (reported): ') || !reason?.startsWith('Plan or reason: ') ||
+        !['State: Open', 'State: Extended'].includes(state)) continue;
+    const due = /^Review date: (\d{4}-\d{2}-\d{2})$/.exec(reviewDate ?? '')?.[1];
+    const date = Date.parse(due + 'T00:00:00Z');
+    if (Number.isFinite(date) && new Date(date).toISOString().slice(0, 10) === due) rows.push({reference, due});
+  }
+  return {rows, partial: !Number.isInteger(data.total) || data.total > data.comments.length};
+}
+
 export function recentOperationalReviews(data) {
   if (!Array.isArray(data?.comments)) throw new Error('Jira did not return the review comments.');
   const rows = [];
   for (const comment of data.comments) {
-    const paragraphs = comment.body?.content;
-    if (comment.body?.type !== 'doc' || !Array.isArray(paragraphs)) continue;
-    const [title, ...lines] = paragraphs.map(item => item.type === 'paragraph' && Array.isArray(item.content)
-      ? item.content.map(child => child.type === 'text' ? child.text : '').join('')
-      : '');
+    const [title, ...lines] = paragraphs(comment);
     if (title === marker) rows.push({ commentId: comment.id, author: comment.author?.displayName ?? 'Unavailable',
       at: comment.created ?? null, text: lines.join('\n').slice(0, 4000) });
   }

@@ -1,8 +1,10 @@
+import {editSnapshot} from '../backend/edit-catalog.js';
 import { createHash, randomUUID } from 'node:crypto';
 import api, { getAppContext, route } from '@forge/api';
 import {evidenceGenerations} from './review-events.js';
 import { kvs, WhereConditions } from '@forge/kvs';
 import { assessPipeline, canApproveRelease, canonicalUuid, validateReleasePolicy, validateReleaseTarget } from './policy.js';
+import { checkGitHubConnection, githubClient, githubRepositoryPath, readGitHubEvidence } from './github.js';
 import { validateChecklist } from '../evidence/readiness.js';
 import { consumerCandidates } from '../dashboard/project-report.js';
 import { validateTemplate } from '../config/template.js';
@@ -11,6 +13,7 @@ import { publicKeyForPrivate, signEvidence, validateBuild, validateSubject, veri
 
 const headers = { Accept: 'application/json', 'Content-Type': 'application/json' };
 const id = value => /^\d{1,20}$/.test(String(value ?? ''));
+const buildSigner = policy => policy?.buildKey ? createHash('sha256').update(policy.buildKey).digest('hex') : null;
 const fingerprint = input => createHash('sha256').update(JSON.stringify(input)).digest('hex');
 const targetKey = issueId => `cl-release-target:${issueId}`;
 export const approvalPrefix = issueId => `cl-release-approval:${issueId}:`;
@@ -48,11 +51,12 @@ export async function getReleasePolicy({ context }) {
 export async function saveReleasePolicy({ context, payload }) {
   const projectId = projectIdFrom(context);
   const policy = validateReleasePolicy(payload);
+  const previous = await readPolicy(projectId);
   const response = await api.asUser().requestJira(route`/rest/api/3/project/${projectId}/properties/changelens-release-policy-v1`, {
     method: 'PUT', headers, body: JSON.stringify({ ...policy, revision: randomUUID() })
   });
   if (!response.ok) throw new Error('Jira rejected the release policy. Project administrator permission is required.');
-  return { saved: true };
+  return { saved: true, [editSnapshot]:{before:previous && validateReleasePolicy(previous),after:policy} };
 }
 async function bitbucket() {
   if (process.env.CL_BITBUCKET_ENABLED !== 'true') return null;
@@ -75,25 +79,29 @@ const installation = () => getAppContext().installationAri.installationId;
 function releaseSubject(ctx, target) {
   return validateSubject({
     installationId: installation(), projectId: ctx.projectId, issueKey: ctx.issue.key,
-    repoUuid: ctx.policy.repoUuid, runId: target.runId, commit: target.commit,
+    ...(ctx.policy.provider === 'github' ? { provider: 'github', repoId: ctx.policy.githubRepoId } : { repoUuid: ctx.policy.repoUuid }),
+    runId: target.runId, commit: target.commit,
     artifact: target.artifact, environment: ctx.policy.environment
   });
 }
 export async function checkReleaseConnection({ context }) {
   const policy = await readPolicy(projectIdFrom(context));
   if (!policy) return { status: 'unavailable', message: 'Save the project release policy first.' };
+  if (policy.provider === 'github') {
+    return {...await checkGitHubConnection(githubClient(installation(), projectIdFrom(context), policy), policy),provider:'github'};
+  }
   const fetch = await bitbucket();
-  if (!fetch) return { status: 'unavailable', message: 'A Forge administrator must enable Bitbucket OAuth.' };
+  if (!fetch) return { provider:'bitbucket', status: 'unavailable', message: 'A Forge administrator must enable Bitbucket OAuth.' };
   const base = root(policy);
   const [repo, branch, pipelines] = await Promise.all([
     fetch(base), fetch(`${base}/refs/branches/${ref(policy.branch)}`), fetch(`${base}/pipelines/?pagelen=1`)
   ]);
   if (canonicalUuid(repo.data?.uuid) !== policy.repoUuid) {
-    return { status: 'unavailable', message: `Repository access or UUID could not be verified (HTTP ${repo.status}).` };
+    return { provider:'bitbucket', status: 'unavailable', reason:[401,403].includes(repo.status)?'access-denied':'check-required', message: `Repository access or UUID could not be verified (HTTP ${repo.status}).` };
   }
-  if (branch.data?.name !== policy.branch) return { status: 'unavailable', message: `Check the configured branch (HTTP ${branch.status}).` };
-  if (!Array.isArray(pipelines.data?.values)) return { status: 'unavailable', message: `Check Bitbucket Pipelines read permission (HTTP ${pipelines.status}).` };
-  return { status: 'connected', message: 'Repository, branch and Pipelines access verified for your Bitbucket account.' };
+  if (branch.data?.name !== policy.branch) return { provider:'bitbucket', status: 'unavailable', reason:[401,403].includes(branch.status)?'access-denied':'check-required', message: `Check the configured branch (HTTP ${branch.status}).` };
+  if (!Array.isArray(pipelines.data?.values)) return { provider:'bitbucket', status: 'unavailable', reason:[401,403].includes(pipelines.status)?'access-denied':'check-required', message: `Check Bitbucket Pipelines read permission (HTTP ${pipelines.status}).` };
+  return { provider:'bitbucket', status: 'connected', message: 'Repository, branch and Pipelines access verified for your Bitbucket account.' };
 }
 
 async function releaseContext(context, loadWorkflow) {
@@ -112,7 +120,7 @@ export async function saveReleaseTarget({ context, payload }, loadWorkflow) {
   const ctx = await releaseContext(context, loadWorkflow);
   if (!ctx.policy) throw new Error('Set the project release policy first.');
   if (ctx.user !== ctx.assignee && !ctx.approvers.includes(ctx.user)) throw new Error('Only the Jira assignee or a project approver can set the release target.');
-  const target = validateReleaseTarget(payload);
+  const target = validateReleaseTarget(payload, ctx.policy.provider);
   if (ctx.policy.passportEnabled) {
     target.artifact = typeof payload.artifact === 'string' ? payload.artifact.trim() : '';
     const subject = releaseSubject(ctx, target);
@@ -120,8 +128,10 @@ export async function saveReleaseTarget({ context, payload }, loadWorkflow) {
     validateBuild(verifyEvidence(attestation, ctx.policy.buildKey), subject, ctx.policy.maxAgeHours);
     target.buildAttestation = attestation;
   }
+  const previous = await kvs.get(targetKey(ctx.issueId));
+  const fields = value => [value?.commit, value?.runId, value?.stepId, value?.artifact || '', ...(value?.provider === 'github' ? [value.provider, value.pullRequest || ''] : [])];
   await kvs.set(targetKey(ctx.issueId), { ...target, revision: randomUUID(), author: ctx.user, projectId: ctx.projectId });
-  return { saved: true };
+  return { saved: true, [editSnapshot]:{before:fields(previous),after:fields(target)} };
 }
 
 function assessArtifact(ctx, target) {
@@ -177,13 +187,16 @@ async function readConsumers(ctx, loadChecklist) {
 async function evaluate(ctx, loadChecklist) {
   const target = await kvs.get(targetKey(ctx.issueId));
   const canEdit = ctx.user === ctx.assignee || ctx.approvers.includes(ctx.user);
-  if (!ctx.policy || target?.projectId !== ctx.projectId) {
+  if (!ctx.policy || target?.projectId !== ctx.projectId || target.provider !== ctx.policy.provider) {
     return { status: 'unknown', canEdit, target: null, passportEnabled: ctx.policy?.passportEnabled === true, reasons: [ctx.policy ? 'Set the release target.' : 'A project admin must configure the release policy.'] };
   }
-  const data = validateReleaseTarget(target);
+  const data = validateReleaseTarget(target, ctx.policy.provider);
   const artifact = assessArtifact(ctx, target);
   const [ci, checklist, consumers, required, pact] = await Promise.all([
-    readEvidence(ctx.policy, data), loadChecklist(ctx.issue.key).catch(() => ({ status: 'unavailable' })),
+    ctx.policy.provider === 'github'
+      ? readGitHubEvidence(githubClient(installation(), ctx.projectId, ctx.policy), ctx.policy, data, ctx.issue.key)
+      : readEvidence(ctx.policy, data),
+    loadChecklist(ctx.issue.key).catch(() => ({ status: 'unavailable' })),
     readConsumers(ctx, loadChecklist), requiredChecks(ctx.projectId), readPactCompatibility(ctx, data.commit)
   ]);
   const pairs = new Map();
@@ -219,14 +232,21 @@ async function evaluate(ctx, loadChecklist) {
   const changes=await evidenceGenerations([ctx.issue.key,...consumers.rows.filter(row=>row.state!=='unknown').map(row=>row.key)]);
   if(changes.length)snapshot.jiraEvidenceChanges=changes;
   const digest = fingerprint(snapshot);
-  const approval = await kvs.get(approvalPrefix(ctx.issueId) + digest);
-  const history = approval ? null : await kvs.query().where('key', WhereConditions.beginsWith(approvalPrefix(ctx.issueId))).limit(5).getMany();
+  const storedApproval = await kvs.get(approvalPrefix(ctx.issueId) + digest);
+  const approval = storedApproval?.snapshot && fingerprint(storedApproval.snapshot) === digest &&
+    ctx.approvers.includes(storedApproval.actor) && storedApproval.actor !== target.author &&
+    Number.isFinite(Date.parse(storedApproval.at)) ? storedApproval : null;
+  const history = storedApproval ? null : await kvs.query().where('key', WhereConditions.beginsWith(approvalPrefix(ctx.issueId))).limit(5).getMany()
+    .catch(() => null);
+  const previousApproval = history?.results.some(item => item.value?.snapshot?.projectId === ctx.projectId);
+  const approvalStatus = approval ? 'current' : storedApproval ? 'unverifiable' :
+    previousApproval ? 'superseded' : history && !history.nextCursor ? 'missing' : 'unverifiable';
   return { status, canEdit, target: { ...data, artifact: target.artifact ?? '' }, environment: ctx.policy.environment, owner: ctx.owner, policyVersion,
     passportEnabled: ctx.policy.passportEnabled, artifact, digest, reasons, ci, checks, consumers, pact: pactView,
-    canApprove: canApproveRelease({ state: status, priorApproval: approval, approvers: ctx.approvers, actor: ctx.user, targetAuthor: target.author }),
+    canApprove: canApproveRelease({ state: status, priorApproval: storedApproval, approvers: ctx.approvers, actor: ctx.user, targetAuthor: target.author }),
     approval: approval ? { at: approval.at, actor: approval.actor } : null,
     canIssuePassport: status === 'ready' && artifact.status === 'ready' && approval?.actor === ctx.user && ctx.approvers.includes(ctx.user),
-    priorApproval: Boolean(history?.results.some(item => item.value?.snapshot?.projectId === ctx.projectId)), snapshot };
+    approvalStatus, priorApproval: Boolean(previousApproval), snapshot };
 }
 
 export async function issueReleasePassport({ context, payload }, loadWorkflow, loadChecklist) {
@@ -255,15 +275,15 @@ export async function issueReleasePassport({ context, payload }, loadWorkflow, l
 
 export async function currentProofTarget(projectId, issueId) {
   const [policy, target] = await Promise.all([readPolicy(projectId), kvs.get(targetKey(issueId))]);
-  if (!policy || target?.projectId !== projectId) return null;
-  return {target: validateReleaseTarget(target), repoUuid: policy.repoUuid, environment: policy.environment};
+  if (!policy || policy.provider === 'github' || target?.projectId !== projectId || target.provider) return null;
+  return {target: validateReleaseTarget(target), repoUuid: policy.repoUuid, environment: policy.environment, signer: buildSigner(policy)};
 }
 
 export async function getReleaseReadiness({ context }, loadWorkflow, loadChecklist) {
   const ctx = await releaseContext(context, loadWorkflow);
   const result = await evaluate(ctx, loadChecklist);
   const { snapshot, ...view } = result;
-  return { ...view, repoUuid: ctx.policy?.repoUuid ?? null, maxAgeHours: ctx.policy?.maxAgeHours ?? null };
+  return { ...view, provider: ctx.policy?.provider ?? 'bitbucket', signer: buildSigner(ctx.policy), repoUuid: ctx.policy?.repoUuid ?? null, maxAgeHours: ctx.policy?.maxAgeHours ?? null };
 }
 export async function approveReleaseSnapshot({ context, payload }, loadWorkflow, loadChecklist) {
   const ctx = await releaseContext(context, loadWorkflow);
@@ -281,14 +301,29 @@ export async function exportReleaseApprovals({ context }, loadWorkflow) {
     value.actor === ctx.user && value.snapshot.projectId === ctx.projectId);
   const rows = [];
   const checked = new Map();
-  const fetch = records.length ? await bitbucket() : null;
-  if (records.length && !fetch) throw new Error('Reconnect Bitbucket to export approvals.');
+  const onlyBitbucket = records.length > 0 && records.every(row => row.snapshot.policy.provider !== 'github');
+  let bitbucketFetch;
   // Archive access is limited to the original approver. Recheck each linked issue before exporting it.
   for (const row of records) {
     const policy = validateReleasePolicy(row.snapshot.policy);
-    const path = root(policy);
-    if (!checked.has(path)) checked.set(path, canonicalUuid((await fetch(path)).data?.uuid));
-    if (checked.get(path) !== policy.repoUuid) continue;
+    if (policy.provider === 'github') {
+      const path = githubRepositoryPath(policy);
+      const cacheKey = path + '/' + policy.githubRepoId;
+      if (!checked.has(cacheKey)) {
+        const fetch = githubClient(installation(), ctx.projectId, policy);
+        checked.set(cacheKey, fetch ? String((await fetch(path)).data?.id) : null);
+      }
+      if (checked.get(cacheKey) !== policy.githubRepoId) continue;
+    } else {
+      if (bitbucketFetch === undefined) bitbucketFetch = await bitbucket();
+      if (!bitbucketFetch) {
+        if (onlyBitbucket) throw new Error('Reconnect Bitbucket to export approvals.');
+        continue;
+      }
+      const path = root(policy);
+      if (!checked.has(path)) checked.set(path, canonicalUuid((await bitbucketFetch(path)).data?.uuid));
+      if (checked.get(path) !== policy.repoUuid) continue;
+    }
     rows.push(row);
     const safeConsumers = [];
     for (const { key, ...item } of row.snapshot.consumers.rows) {
@@ -301,7 +336,7 @@ export async function exportReleaseApprovals({ context }, loadWorkflow) {
       row.snapshot.pact = pactSummary;
     }
     // External run links are available on current live evidence only.
-    row.snapshot.ci = { ...row.snapshot.ci, link: null };
+    row.snapshot.ci = { ...row.snapshot.ci, link: null, ...(row.snapshot.ci.provider === 'github' ? { pullRequestLink: null } : {}) };
   }
   return { version: 1, rows, partial: Boolean(result.nextCursor) || rows.length < records.length };
 }

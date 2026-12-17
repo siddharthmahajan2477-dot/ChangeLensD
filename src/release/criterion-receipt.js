@@ -9,14 +9,28 @@ export function criterionReceipt(check, checklist, release, history) {
   if (!target || !release.repoUuid) return missing('Select a release target to match this criterion to a pipeline run.');
   if (checklist.target?.revision !== target.commit || checklist.target?.environment !== release.environment)
     return missing('Save the checklist for the current release commit and environment.');
-  const matches = history.rows.filter(row => row.protocol === 'incident-assertion-v1'
-    && row.binding?.snapshotId === checklist.commentId && row.binding.checkId === check.id
-    && row.binding.runId === target.runId && row.repoUuid === release.repoUuid
-    && row.suite === suite && row.steps[2]?.commits[0] === target.commit);
-  if (!matches.length) return missing(history.partial ? 'No matching receipt in the available history.' : 'Import a signed incident run for this checklist and release target.');
-  if (history.partial || new Set(matches.map(row => row.result)).size > 1)
-    return { verdict: 'Inconclusive', reason: 'The available records are incomplete or disagree. Review the original runs.' };
-  const row = matches[0];
+  if (!release.signer) return missing('Configure the project build signing public key.');
+  let signedWithPreviousKey = false;
+  let row;
+  for (const receipt of history.rows) {
+    if (receipt.protocol !== 'incident-assertion-v1' || receipt.binding?.snapshotId !== checklist.commentId ||
+        receipt.binding?.checkId !== check.id || receipt.binding.runId !== target.runId ||
+        receipt.repoUuid !== release.repoUuid || receipt.suite !== suite ||
+        receipt.steps?.[2]?.commits?.[0] !== target.commit) continue;
+
+    if (receipt.signer !== release.signer) {
+      signedWithPreviousKey = true;
+      continue;
+    }
+    if (history.partial || (row && receipt.result !== row.result)) {
+      return { verdict: 'Inconclusive', reason: 'The available records are incomplete or disagree. Review the original runs.' };
+    }
+    row ??= receipt;
+  }
+  if (!row) {
+    if (signedWithPreviousKey) return missing('Import the signed run again so ChangeLens can verify it against the current build signing key.');
+    return missing(history.partial ? 'No matching receipt in the available history.' : 'Import a signed incident run for this checklist and release target.');
+  }
   const labels = {
     'Candidate passed regression check': ['Verified', 'The reviewed assertion reproduced the original failure and passed on the fix and candidate.'],
     'Regression reproduced on candidate': ['Regression reproduced', 'The original failure occurred on the candidate. Review the failing assertion.']

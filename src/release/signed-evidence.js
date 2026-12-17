@@ -4,6 +4,7 @@ const wire = /^[A-Za-z0-9_-]+$/;
 const digest = /^sha256:[a-f\d]{64}$/;
 const sha = /^[a-f\d]{40}$/;
 const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/;
+const numericId = value => typeof value === 'string' && /^[1-9]\d{0,15}$/.test(value);
 const label = value => typeof value === 'string' && value.length > 0 && value.length <= 150 && !/[\u0000-\u001f]/.test(value);
 const safeTime = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(value) && Number.isFinite(Date.parse(value));
 
@@ -40,13 +41,16 @@ export function verifyEvidence(token, key) {
 }
 
 export function validateSubject(subject) {
-  const { installationId, projectId, issueKey, commit, repoUuid, runId, artifact, environment } = subject ?? {};
-  if (![installationId, repoUuid, runId].every(value => typeof value === 'string' && uuid.test(value)) ||
+  const { installationId, projectId, issueKey, commit, provider, repoId, repoUuid, runId, artifact, environment } = subject ?? {};
+  const github = provider === 'github';
+  const validRepository = github ? repoUuid === undefined && numericId(repoId) && numericId(runId) :
+    provider === undefined && repoId === undefined && [repoUuid, runId].every(value => typeof value === 'string' && uuid.test(value));
+  if (typeof installationId !== 'string' || !uuid.test(installationId) || !validRepository ||
       typeof projectId !== 'string' || !/^\d{1,20}$/.test(projectId) ||
       typeof issueKey !== 'string' || !/^[A-Z][A-Z0-9_]*-\d+$/.test(issueKey) ||
       typeof commit !== 'string' || !sha.test(commit) ||
       typeof artifact !== 'string' || !digest.test(artifact) || !label(environment)) throw new Error('Invalid release subject.');
-  return { installationId, projectId, issueKey, commit, repoUuid, runId, artifact, environment };
+  return { installationId, projectId, issueKey, commit, ...(github ? { provider, repoId } : { repoUuid }), runId, artifact, environment };
 }
 export function sameSubject(left, right) {
   return JSON.stringify(validateSubject(left)) === JSON.stringify(validateSubject(right));
@@ -103,7 +107,25 @@ export function validateOutcome(value, now = Date.now()) {
   if (value.kind === 'rollout' && value.state === 'healthy' && summary.some(metric => metric.status !== 'passed')) {
     throw new Error('A healthy rollout requires passing metrics.');
   }
+  let restored;
+  if (value.restored !== undefined) {
+    if (value.kind !== 'deployment' || value.state !== 'rolled-back' ||
+        typeof value.restored?.commit !== 'string' || !sha.test(value.restored.commit) ||
+        typeof value.restored?.artifact !== 'string' || !digest.test(value.restored.artifact)) {
+      throw new Error('Only a rollback may include the restored commit and artifact digest.');
+    }
+    restored = { commit: value.restored.commit, artifact: value.restored.artifact };
+  }
+  if (value.rollbackRequestId !== undefined && (value.kind !== 'deployment' || value.state !== 'rolled-back' ||
+      typeof value.rollbackRequestId !== 'string' || !uuid.test(value.rollbackRequestId))) {
+    throw new Error('Invalid rollback request ID.');
+  }
+  if (value.controller !== undefined && (value.kind !== 'deployment' || !label(value.controller))) {
+    throw new Error('Use a valid deployment controller name.');
+  }
   return { kind: value.kind, subject, approval: value.approval, state: value.state, at: value.at,
     deploymentId: value.deploymentId, eventId: value.eventId, runUrl, metrics: summary,
-    ...(value.kind === 'deployment' ? { startedAt: value.startedAt } : {}) };
+    ...(value.kind === 'deployment' ? { startedAt: value.startedAt } : {}),
+    ...(restored ? { restored } : {}), ...(value.rollbackRequestId ? { rollbackRequestId:value.rollbackRequestId } : {}),
+    ...(value.controller === undefined ? {} : { controller: value.controller }) };
 }

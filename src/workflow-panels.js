@@ -1,3 +1,5 @@
+import {reportButtons} from './navigation/report-download.js';
+import {reportPresentation} from './navigation/report-presentation.js';
 import { inlineConfirmation } from './navigation/confirmation.js';
 
 function element(tag, text) {
@@ -160,14 +162,18 @@ export function mountProjectWorkflow(anchor, invoke, router) {
   const report = panel(anchor, 'Project report', 'Summarize up to 100 visible Jira work items. Save a personal baseline to compare later visits.');
   report.section.id = 'project-report';
   let current;
+  const resetPdf = reportButtons(report.section, 'ChangeLens project report', () => current, reportPresentation('workspace'));
   const exportText = field(report.section, 'Report JSON', 'textarea');
   exportText.readOnly = true;
   exportText.hidden = true;
   button(report.section, 'Load project report', event => run(event, report.status, async () => {
-    current = await invoke('getProjectReport', { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' });
-    const baseline = current.baseline?.timeZone === current.timeZone ? current.baseline : null;
+    current = undefined;
+    resetPdf();
     report.results.replaceChildren();
     exportText.hidden = true;
+    exportText.value = '';
+    current = await invoke('getProjectReport', { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' });
+    const baseline = current.baseline?.timeZone === current.timeZone ? current.baseline : null;
     for (const [key, label] of [['observed', 'Observed'], ['completed', 'Completed'], ['overdue', 'Overdue'], ['unassigned', 'Unassigned open'], ['unknownStatus', 'Unknown status']]) {
       const delta = baseline ? current.counts[key] - baseline.counts[key] : null;
       report.results.append(element('p', `${label}: ${current.counts[key]}${delta === null ? '' : ` (${delta > 0 ? '+' : ''}${delta} since baseline)`}`));

@@ -1,3 +1,7 @@
+import {criterionNoticeKind,requestEvidenceNotice} from './backend/evidence-notices.js';
+import {editSnapshot} from './backend/edit-catalog.js';
+import {readTaskEvidence} from './backend/workflow-evidence.js';
+import {reviewUpdate,notifyReviewedChanges,reviewProjectUpdates,notifyProjectIssueUpdate} from './backend/change-update.js';
 import { answerFeature } from './navigation/feature-answer.js';
 import { chat } from '@forge/llm';
 import { releaseBrief } from './release/brief.js';
@@ -41,6 +45,12 @@ import {
   getReleaseReadiness, approveReleaseSnapshot, exportReleaseApprovals, issueReleasePassport
 } from './release/forge.js';
 import { getReleaseOutcomes } from './release/outcomes-forge.js';
+import { readCloudReview, recordCloudReview } from './release/cloud-review-forge.js';
+import { saveAppSailRunBinding } from './release/zoho-deployment-forge.js';
+import { saveCloudHealth } from './release/cloud-health-forge.js';
+import { getCloudConnections, manageCloudConnection } from './release/cloud-connection-forge.js';
+import { changeCloudRollback } from './release/cloud-rollback-forge.js';
+import { getAiPolicy, saveAiConnectionPolicy, getAiIssueActivity, approveAiComment } from './rovo/ai-actions-forge.js';
 import { saveIntakeConfig, getIntakeConfig, getIntakeReceipt } from './mail-intake/forge.js';
 import { lookupReportedIssue } from './intake/existing-issue-forge.js';
 import { readActionTracking } from './actions/tracking.js';
@@ -133,19 +143,24 @@ function fieldOptions(fields) {
   return { assigneeAvailable: !!byId.assignee, dueDateAvailable: !!byId.duedate,
     priorities: (priority?.allowedValues ?? []).filter((p) => p.id && p.name).map(({ id, name }) => ({ id, name })) };
 }
-import {rehearsal} from './release/rehearsal-forge.js';
+import {rehearsal,todayCriteria} from './release/rehearsal-forge.js';
 import { issueContext as readAssistantIssue } from './rovo-action.js';
 
-async function verifyConnectionIssue({context,payload}) {
+async function scopedIssueRequest({context,payload}) {
   const ref = context.extension.issue?.id || payload.issueKey;
   if (!ref || !/^(?:[0-9]+|[A-Z][A-Z0-9_]*-[1-9][0-9]*)$/.test(ref)) throw Error('Choose a project issue.');
   const issue = await jiraGet(route`/rest/api/3/issue/${ref}?fields=project`, 'Issue unavailable');
   if (String(issue.fields.project.id) !== String(context.extension.project.id)) throw Error('Choose a project issue.');
   const scoped = {context:{...context,extension:{...context.extension,issue:{id:String(issue.id),key:issue.key}}}};
+  return scoped;
+}
+async function verifyConnectionIssue({context,payload}) {
+  const scoped = await scopedIssueRequest({context,payload});
+  const issue = scoped.context.extension.issue;
   switch (payload.provider) {
     case 'Teamwork Graph': {
       const result = await getGraphPullRequests(scoped);
-      return {message:result.status === 'ok' ? 'Graph responded. Visible linked PRs: ' + result.requests.length : result.message};
+      return {connectionVerified:result.status === 'ok',message:result.status === 'ok' ? 'Graph responded. Visible linked PRs: ' + result.requests.length : result.message};
     }
     case 'Rovo':
     case 'Atlassian MCP': {
@@ -155,7 +170,7 @@ async function verifyConnectionIssue({context,payload}) {
     case 'Argo': {
       const result = await getReleaseOutcomes(scoped);
       const receipt = result.rows.find(row => row.kind === 'rollout');
-      return {message:receipt ? 'Recorded signed rollout: ' + receipt.state + ' · ' + receipt.at : 'No rollout receipt in the latest visible outcomes for this issue.'};
+      return {connectionVerified:Boolean(receipt),message:receipt ? 'Recorded signed rollout: ' + receipt.state + ' ï¿½ ' + receipt.at : 'No rollout receipt in the latest visible outcomes for this issue.'};
     }
     case 'Pact': {
       const release = await getReleaseReadiness(scoped, loadWorkflow, loadChecklist);
@@ -165,7 +180,7 @@ async function verifyConnectionIssue({context,payload}) {
       if (process.env.CL_LLM_ENABLED !== 'true') return {message:'Model calls are disabled in this Forge environment.'};
       const release = await getReleaseReadiness(scoped, loadWorkflow, loadChecklist);
       const brief = await releaseBrief(release, issue.key, chat, true);
-      return {message:brief.mode === 'ai' ? 'Model returned a valid ranking for ' + issue.key : 'Model ranking unavailable. Standard evidence remains accessible.'};
+      return {connectionVerified:brief.mode === 'ai',message:brief.mode === 'ai' ? 'Model returned a valid ranking for ' + issue.key : 'Model ranking unavailable. Standard evidence remains accessible.'};
     }
     default: throw Error('Unknown connection.');
   }
@@ -173,12 +188,47 @@ async function verifyConnectionIssue({context,payload}) {
 import {loadChecklist,readVerdicts} from './release/read-verdicts.js';
 import {getLinkedWarnings} from './bitbucket/linked-warnings.js';
 const operations = {
+  reviewUpdate, notifyReviewedChanges, reviewProjectUpdates, notifyProjectIssueUpdate,
+  getTaskRelease: async request => readTaskEvidence(await scopedIssueRequest(request),operations,
+    async context => kvs.get(await baselineKey(context))),
   getLinkedWarnings,
   verifyConnectionIssue,
-  getTodayCriteria: readVerdicts,
+  getChangeSummaryCriteria: request => todayCriteria(request, loadChecklist),
+  getTodayCriteria: async request => {
+    const data=await readVerdicts(request);
+    let requested=false;
+    if(data.criteria?.some(row=>criterionNoticeKind(row.verdict))) {
+      try {
+        const issue=await jiraGet(route`/rest/api/3/issue/${data.issueKey}?fields=project,status,assignee`,'Issue unavailable');
+        const fallback=issue.fields.assignee?.accountId ? [] : (await loadWorkflow(issue.fields.project.id)).approvers.slice(0,1);
+        for(const kind of ['regression','missing']){
+          const matching=data.criteria.filter(row=>criterionNoticeKind(row.verdict)===kind);
+          if(!matching.length)continue;
+          const owner=issue.fields.assignee?.accountId;
+          const recipients=owner ? [owner] : kind==='missing' ? fallback : [];
+          for(const row of matching){
+            const sent=await requestEvidenceNotice(issue,kind,recipients,[data.commit ?? null,row.name]).catch(()=>false);
+            requested=sent||requested;
+          }
+        }
+      } catch { /* A notification failure must not hide criterion evidence. */ }
+    }
+    return requested ? {...data,notification:'Requested'} : data;
+  },
+  authorizeBitbucket: async () => {
+    if (process.env.CL_BITBUCKET_ENABLED !== 'true') return {status:'unavailable',message:'Bitbucket OAuth setup is required.'};
+    const account = api.asUser().withProvider('changelens-bitbucket','bitbucket-cloud-api');
+    if (!await account.hasCredentials()) await account.requestCredentials();
+    return {status:'connected',message:'Bitbucket account authorized. Use the CI check to verify repository access.'};
+  },
   getConnectionSettings: async req => {
     const {policy,oauthEnabled} = await getReleasePolicy(req);
-    return {oauthEnabled, policy: Boolean(policy), pact: Boolean(policy?.pactMode && policy.pactMode !== 'off'),
+    let bitbucketAuthorized = false;
+    if (oauthEnabled) {
+      try { bitbucketAuthorized = await api.asUser().withProvider('changelens-bitbucket','bitbucket-cloud-api').hasCredentials(); }
+      catch { /* Authorization status may be unavailable. */ }
+    }
+    return {oauthEnabled, bitbucketAuthorized, policy: Boolean(policy), github:policy?.provider === 'github', bitbucket:policy?.provider === 'bitbucket', pact: Boolean(policy?.pactMode && policy.pactMode !== 'off'),
       rollout: Boolean(policy?.rolloutKey), mail: Boolean(process.env.CL_EMAIL_ISSUE_TYPE_ID && process.env.CL_EMAIL_ALLOWED_SENDERS && process.env.CL_POSTMARK_WEBHOOK_SECRET &&
         String(req.context.extension.project.id) === process.env.CL_EMAIL_PROJECT_ID &&
         getAppContext().installationAri.installationId === process.env.CL_EMAIL_INSTALLATION_ID),
@@ -186,7 +236,10 @@ const operations = {
   },
 
   rehearsal,
-  askChangeLens: request => answerFeature(request, operations, chat, process.env.CL_LLM_ENABLED === 'true'),
+  askChangeLens: async request => {
+    const scoped = request.payload.issueKey ? await scopedIssueRequest(request) : request;
+    return answerFeature({...scoped,payload:request.payload}, operations, chat, process.env.CL_LLM_ENABLED === 'true');
+  },
   jiraCrm,
   getReleasePolicy, saveReleasePolicy, checkReleaseConnection,
   saveReleaseTarget: request => saveReleaseTarget(request, loadWorkflow),
@@ -199,6 +252,16 @@ const operations = {
   exportReleaseApprovals: request => exportReleaseApprovals(request, loadWorkflow),
   issueReleasePassport: request => issueReleasePassport(request, loadWorkflow, loadChecklist),
   getReleaseOutcomes,
+  getCloudConnections, manageCloudConnection, saveAppSailRunBinding, saveCloudHealth,
+  getAiPolicy, saveAiConnectionPolicy,
+  getAiIssueActivity: async request => getAiIssueActivity(await scopedIssueRequest(request)),
+  approveAiComment: async request => approveAiComment({ ...await scopedIssueRequest(request), payload:request.payload }),
+  getCloudReview: async request => readCloudReview({ ...await scopedIssueRequest(request), payload: request.payload },
+    scoped => getReleaseReadiness(scoped, loadWorkflow, loadChecklist)),
+  recordCloudReview: async request => recordCloudReview({ ...await scopedIssueRequest(request), payload: request.payload }),
+  requestCloudRollback: async request => changeCloudRollback({ ...await scopedIssueRequest(request), payload:request.payload },'request',loadWorkflow),
+  approveCloudRollback: async request => changeCloudRollback({ ...await scopedIssueRequest(request), payload:request.payload },'approve',loadWorkflow),
+  cancelCloudRollback: async request => changeCloudRollback({ ...await scopedIssueRequest(request), payload:request.payload },'cancel',loadWorkflow),
   getIssueDuplicateReview,
   createPrivateNote, openPrivateNote, revokePrivateNote, getPrivateNoteHistory,
   getEmailRecovery,
@@ -276,10 +339,11 @@ const operations = {
     const related = await jiraGet(route`/rest/api/3/issue/${key}?fields=project`, 'Could not verify the linked issue');
     if (!/^\d{1,20}$/.test(related.id ?? '')) throw new Error('Could not verify the consumer issue ID.');
     const storageKey = consumerMappingKey(issue.id, related.id);
+    const previous = await kvs.get(storageKey);
     if (state === 'unreviewed') await kvs.delete(storageKey);
     else await kvs.set(storageKey, { state, actor: context.accountId, at: new Date().toISOString(),
       ...(state === 'confirmed' && pacticipant ? { pacticipant } : {}) });
-    return { status: 'saved' };
+    return { status: 'saved', [editSnapshot]: { key, before: [previous?.state ?? 'unreviewed', previous?.pacticipant ?? ''], after: [state, state === 'confirmed' ? pacticipant : ''] } };
   },
   getConsumerReadiness: async ({ context }) => {
     const { issue: provider, candidates } = await consumerRoot(context);
@@ -305,6 +369,7 @@ const operations = {
   saveWorkflowSettings: async ({ context, payload }) => {
     const project = projectFrom(context);
     const settings = validateWorkflow(payload);
+    const previous = await loadWorkflow(project.id);
     if (settings.rules.some(rule => rule.tasks.length)) {
       const data = await jiraGet(route`/rest/api/3/issue/createmeta/${project.id}/issuetypes?maxResults=100`, 'Could not load subtask types');
       const types = new Set((data.issueTypes ?? data.values ?? []).filter(type => type.subtask).map(type => type.id));
@@ -316,7 +381,7 @@ const operations = {
       method: 'PUT', headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify(settings)
     });
-    return response.ok ? { status: 'saved' } : { status: 'rejected', message: 'Jira rejected the setting. Check project administrator permissions.' };
+    return response.ok ? { status: 'saved', [editSnapshot]:{before:previous,after:settings} } : { status: 'rejected', message: 'Jira rejected the setting. Check project administrator permissions.' };
   },
   getOwnerAcknowledgement, acknowledgeOwnership,
   getProjectActivity: async ({ context, payload }) => {
@@ -324,19 +389,51 @@ const operations = {
     const projectId = String(project.id);
     if (!/^\d{1,20}$/.test(projectId)) throw new Error('Invalid Jira project context.');
     const timeZone = payload?.timeZone;
-    const window = activityWindow(timeZone);
-    // A one-day buffer covers the difference between the Jira account and display time zones.
-    const response = await api.asUser().requestJira(route`/rest/api/3/search/jql`, {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        jql: `project = ${projectId} AND created >= -30d ORDER BY created DESC, key DESC`,
-        fields: ['summary', 'created', 'status'],
-        maxResults: 100
-      })
-    });
-    if (!response.ok) throw new Error(`Could not load Jira activity (HTTP ${response.status}).`);
-    return projectActivity(await response.json(), window, timeZone);
+    const range = payload?.range;
+    const client = api.asUser();
+    let firstIssueAt;
+    if (range === 'since') {
+      const first = await client.requestJira(route`/rest/api/3/search/jql`, {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jql: `project = ${projectId} AND labels = "changelens-source-form" ORDER BY created ASC, key ASC`,
+          fields: ['created'],
+          maxResults: 1
+        })
+      });
+      if (!first.ok) throw new Error('Could not find the first ChangeLens-created issue.');
+      const result = await first.json();
+      if (!Array.isArray(result?.issues)) throw new Error('Jira returned an invalid issue list.');
+      if (!result.issues.length && result.isLast === true) return { status: 'no-start', days: [] };
+      firstIssueAt = result.issues[0]?.fields?.created;
+      if (typeof firstIssueAt !== 'string' || !/(?:Z|[+-]\d{2}:?\d{2})$/.test(firstIssueAt) ||
+          !Number.isFinite(Date.parse(firstIssueAt))) throw new Error('The first issue creation date is unavailable.');
+    }
+    const window = activityWindow(timeZone, new Date(), range, firstIssueAt);
+    // Include a buffer for the difference between the Jira account and display time zones.
+    const query = {
+      jql: `project = ${projectId} AND created >= -${window.dates.length + 2}d ORDER BY created DESC, key DESC`,
+      fields: ['summary', 'created', 'status'],
+      maxResults: 100
+    };
+    const issues = [];
+    let page;
+    const maxPages = range === undefined ? 1 : 10;
+    for (let index = 0; index < maxPages; index++) {
+      const response = await client.requestJira(route`/rest/api/3/search/jql`, {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify(query)
+      });
+      if (!response.ok) throw new Error(`Could not load Jira activity (HTTP ${response.status}).`);
+      page = await response.json();
+      if (!Array.isArray(page?.issues)) throw new Error('Jira returned an invalid issue list.');
+      issues.push(...page.issues);
+      if (!page.nextPageToken || page.nextPageToken === query.nextPageToken) break;
+      query.nextPageToken = page.nextPageToken;
+    }
+    return projectActivity({ ...page, issues }, window, timeZone);
   },
   getSelfReminderPreferences, setSelfReminderPreferences,
   discoverLinkedCandidates: discoverForCurrentIssue,
@@ -409,11 +506,12 @@ const operations = {
   saveChecklistTemplate: async ({ payload, context }) => {
     const project = projectFrom(context);
     const value = validateTemplate(payload);
+    const previous = await operations.getChecklistTemplate({context});
     const response = await api.asUser().requestJira(route`/rest/api/3/project/${project.id}/properties/changelens-checklist-template-v1`, {
       method: 'PUT', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(value)
     });
     if (!response.ok) return { status: 'rejected', message: `Could not save template (HTTP ${response.status}). Jira project admin permission may be required.` };
-    return { status: 'saved' };
+    return { status: 'saved', [editSnapshot]:{before:previous.checks,after:value.checks} };
   },
   getSubtaskTypes: async ({ context }) => {
     const project = projectFrom(context);
@@ -488,7 +586,7 @@ const operations = {
     if (!issueKey) throw new Error('Open this panel on a Jira issue.');
     let body;
     let outcome;
-    let evidenceIssues;
+    let evidenceIssues, snapshot;
     if (payload?.kind === 'checklist') {
       const assessment = validateChecklist(payload);
       const current = await loadChecklist(issueKey);
@@ -496,6 +594,7 @@ const operations = {
       const expected = typeof payload.baseCommentId === 'string' ? payload.baseCommentId : null;
       const actual = current.status === 'found' ? current.commentId : null;
       if (expected !== actual) return { status: 'conflict', message: 'Checklist changed since you opened it. Reload before saving; your current entries remain visible.' };
+      snapshot = {key:'checklist', before:[current.checks ?? [],current.target ?? null], after:[assessment.checks,assessment.target ?? null]};
       body = stateComment(assessment, actual); outcome = assessment.result.status;
       evidenceIssues = assessment.result.reasons
         .filter(reason => ['evidence-stale', 'evidence-currency-unknown'].includes(reason.code))
@@ -515,7 +614,7 @@ const operations = {
     }
     else throw new Error('Unsupported review type.');
     const result = await createIssueComment(issueKey, body);
-    return outcome && result.status === 'saved' ? { ...result, outcome, evidenceIssues } : result;
+    return outcome && result.status === 'saved' ? { ...result, outcome, evidenceIssues, [editSnapshot]:snapshot } : result;
   },
   getEvidenceReports: async ({ context }) => {
     const issueKey = context?.extension?.issue?.key;
@@ -560,6 +659,19 @@ const operations = {
     const data = await response.json();
     if (!Array.isArray(data.issues)) throw new Error('Jira returned an invalid issue list.');
     return { matches: possibleDuplicates(summary, data.issues), scanned: data.issues.length, hasMore: Boolean(data.nextPageToken) };
+  },
+  getTaskIssues: async ({context,payload}) => {
+    const query=recentIssuesRequest(context.extension.project.id);
+    if(payload.mine===true) query.jql=query.jql.replace(' ORDER BY',' AND assignee = currentUser() ORDER BY');
+    query.maxResults=10;
+    if(payload.cursor) {
+      if(typeof payload.cursor!=='string' || payload.cursor.length>4096) throw Error('Invalid page.');
+      query.nextPageToken=payload.cursor;
+    }
+    const response=await api.asUser().requestJira(route`/rest/api/3/search/jql`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(query)});
+    if(!response.ok) throw Error('Task page unavailable.');
+    const page=await response.json();
+    return {...normalizeIssues(page),next:page.nextPageToken || null};
   },
   getRecentIssues: async ({ context }) => {
     const project = projectFrom(context);

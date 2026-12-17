@@ -17,6 +17,10 @@ modules:
       resolver:
         function: changelens-resolver
   function:
+    - key: cl-zoho-appsail-run-fn
+      handler: release/zoho-deployment-forge.receiveAppSailRun
+    - key: cl-recovery-outcome-fn
+      handler: release/recovery-forge.receiveRecoveryReceipt
     - key: cl-review-events
       handler: release/review-events.invalidateReview
     - key: cl-inbound-email
@@ -27,6 +31,13 @@ modules:
       handler: release/outcomes-forge.receiveReleaseOutcome
     - key: changelens-resolver
       handler: index.handler
+      providers:
+        auth:
+          - changelens-bitbucket
+    - key: changelens-rovo-draft
+      handler: rovo/ai-actions-forge.draftAiComment
+    - key: cl-ai-draft-status
+      handler: rovo/ai-actions-forge.aiCommentStatus
     - key: changelens-rovo-context
       handler: rovo-action.issueContext
     - key: cl-intake-handler
@@ -40,6 +51,42 @@ modules:
       function: cl-self-reminder
       interval: hour
   webtrigger:
+    - key: cl-zoho-appsail-run
+      function: cl-zoho-appsail-run-fn
+      urlFormat: v2
+      response:
+        type: static
+        outputs:
+          - key: accepted
+            statusCode: 200
+            contentType: text/plain
+            body: Accepted
+          - key: invalid
+            statusCode: 403
+            contentType: text/plain
+            body: Request rejected
+          - key: unavailable
+            statusCode: 503
+            contentType: text/plain
+            body: Outcome ingestion unavailable
+    - key: cl-recovery-outcome
+      function: cl-recovery-outcome-fn
+      urlFormat: v2
+      response:
+        type: static
+        outputs:
+          - key: accepted
+            statusCode: 200
+            contentType: text/plain
+            body: Accepted
+          - key: invalid
+            statusCode: 403
+            contentType: text/plain
+            body: Request rejected
+          - key: unavailable
+            statusCode: 503
+            contentType: text/plain
+            body: Outcome ingestion unavailable
     - key: cl-release-outcome
       function: cl-release-outcome-fn
       urlFormat: v2
@@ -103,6 +150,8 @@ modules:
       name: ChangeLens Context
       tools:
         - changelens-read-issue
+        - changelens-draft-comment
+        - changelens-comment-status
   rovo:agent:
     - key: changelens-agent
       name: ChangeLens Assistant
@@ -121,6 +170,38 @@ modules:
       actions:
         - changelens-read-issue
   action:
+    - key: changelens-draft-comment
+      name: Prepare Jira comment draft
+      function: changelens-rovo-draft
+      actionVerb: CREATE
+      description: Prepare a private draft after the user asks to write a Jira comment. A human must review and post it in ChangeLens. Report only the returned draft status and Jira issue link.
+      inputs:
+        issueKey:
+          title: Jira issue key
+          type: string
+          required: true
+          description: The exact Jira issue the user selected.
+        comment:
+          title: Proposed comment text
+          type: string
+          required: true
+          description: The exact proposed plain text for the user to review.
+    - key: changelens-comment-status
+      name: Read Jira comment draft status
+      function: cl-ai-draft-status
+      actionVerb: GET
+      description: Read the current user's prepared Jira comment status by draft ID. Return a comment link only if Jira confirmed it was posted.
+      inputs:
+        issueKey:
+          title: Jira issue key
+          type: string
+          required: true
+          description: The exact Jira issue containing the draft.
+        draftId:
+          title: Draft ID
+          type: string
+          required: true
+          description: The draft ID returned when the comment was prepared.
     - key: changelens-read-issue
       name: Read change issue context
       function: changelens-rovo-context
@@ -158,9 +239,57 @@ resources:
     path: static/evidence
 permissions:
   external:
+    configurable:
+      enabled: true
     fetch:
       backend:
         - address: https://api.postmarkapp.com
+        - address: https://api.github.com
+        - address: https://api.digitalocean.com
+        - address: https://api.cloudflare.com
+        - address: https://api.linode.com
+        - address: https://api.hetzner.cloud
+        - address: https://api.vultr.com
+        - address: https://api.upcloud.com
+        - address: https://api.scaleway.com
+        - address: https://api.ionos.com
+        - address: https://api.eu.ovhcloud.com
+        - address: https://iaas.api.stackit.cloud
+        - address: https://iam.cloud.ibm.com
+        - address: "*.iaas.cloud.ibm.com"
+        - address: "*.oraclecloud.com"
+        - address: "*.aliyuncs.com"
+        - address: https://cvm.tencentcloudapi.com
+        - address: "*.exoscale.com"
+        - address: https://api.catalyst.zoho.com
+        - address: https://api.catalyst.zoho.eu
+        - address: https://api.catalyst.zoho.in
+        - address: https://api.catalyst.zoho.com.au
+        - address: https://api.catalyst.zohocloud.ca
+        - address: https://api.catalyst.zoho.jp
+        - address: https://api.catalyst.zoho.sa
+        - address: https://accounts.zoho.com
+        - address: https://accounts.zoho.eu
+        - address: https://accounts.zoho.in
+        - address: https://accounts.zoho.com.au
+        - address: https://accounts.zohocloud.ca
+        - address: https://accounts.zoho.jp
+        - address: https://accounts.zoho.sa
+        - address: https://api.northflank.com
+        - address: https://api.heroku.com
+        - address: https://backboard.railway.com
+        - address: https://api.machines.dev
+        - address: https://api.render.com
+        - address: https://api.vercel.com
+        - address: https://api.netlify.com
+        - address: https://firebasehosting.googleapis.com
+        - address: https://run.googleapis.com
+        - address: https://oauth2.googleapis.com
+        - address: "*.amazonaws.com"
+        - address: https://login.microsoftonline.com
+        - address: https://management.azure.com
+        - address: https://api.bitbucket.org
+        - address: https://bitbucket.org
   scopes:
     - read:jira-work
     - send:notification:jira
@@ -173,6 +302,10 @@ permissions:
     - read:graph:issue:jira
     - read:graph:pull-request:external
 app:
+  rovo:
+    tag: clens
+    description: Read Jira change evidence and prepare reviewable Jira comment drafts.
+    keywords: [jira, release-evidence, deployment, comment-drafts]
   runtime:
     name: nodejs24.x
   id: ari:cloud:ecosystem::app/d4f1b8f5-5592-4750-bef1-2cb6cefbb000
@@ -181,3 +314,41 @@ app:
       required: true
     confluence:
       required: false
+
+providers:
+  auth:
+    - key: changelens-bitbucket
+      name: Bitbucket Cloud
+      type: oauth2
+      clientId: 'IZQvM4kyA8mZv6JYS9hTD2jpZJWT2AMq'
+      scopes:
+        - account
+        - repository
+        - pullrequest
+        - pipeline
+      remotes:
+        - bitbucket-cloud-api
+      bearerMethod: authorization-header
+      actions:
+        authorization:
+          remote: bitbucket-cloud-auth
+          path: /site/oauth2/authorize
+        exchange:
+          remote: bitbucket-cloud-auth
+          path: /site/oauth2/access_token
+          useBasicAuth: true
+        refreshToken:
+          remote: bitbucket-cloud-auth
+          path: /site/oauth2/access_token
+          useBasicAuth: true
+        retrieveProfile:
+          remote: bitbucket-cloud-api
+          path: /2.0/user
+          resolvers:
+            id: uuid
+            displayName: display_name
+remotes:
+  - key: bitbucket-cloud-api
+    baseUrl: https://api.bitbucket.org
+  - key: bitbucket-cloud-auth
+    baseUrl: https://bitbucket.org

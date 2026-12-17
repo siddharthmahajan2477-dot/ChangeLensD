@@ -27,10 +27,14 @@ export function parseGraphResult(result) {
   if (Array.isArray(result.errors) && result.errors.length) return { status: 'unavailable', message: graphErrorMessage(result.errors) };
   const data = result.data?.jiraWorkItemLinkedExternalPullRequests;
   if (!Array.isArray(data?.edges) || typeof data?.pageInfo?.hasNextPage !== 'boolean') return { status: 'unavailable', message: 'Teamwork Graph did not return a complete connection.' };
-  const requests = []; let omitted = 0;
-  for (const edge of data.edges) {
+  const requests = [];
+  const seen = new Set();
+  let omitted = Math.max(0, data.edges.length - 25);
+  for (const edge of data.edges.slice(0, 25)) {
     const node = edge?.node;
     if (!node || node.__typename !== 'ExternalPullRequest' || typeof node.id !== 'string' || !node.id) { omitted++; continue; }
+    if (seen.has(node.id)) { omitted++; continue; }
+    seen.add(node.id);
     requests.push({ id: node.id, name: safeText(node.displayName), status: safeText(node.status), url: safeUrl(node.url), updatedAt: safeText(node.lastUpdatedAt) });
   }
   return { status: 'ok', requests, hasMore: data.pageInfo.hasNextPage, omitted, note: 'Only graph-indexed pull requests visible to the current user are shown. An empty or incomplete result does not prove no related pull requests exist.' };
@@ -45,7 +49,12 @@ export async function readLinkedPullRequests(context, { readIssue, queryGraph })
   catch { return { status: 'unavailable', message: 'Could not check Jira issue access.' }; }
   if (!response.ok) return { status: 'unavailable', message: 'Issue not found or not accessible to the current user.' };
   let ari;
-  try { const issue = await response.json(); ari = issueAri(context.cloudId, issue.id); }
+  try {
+    const issue = await response.json();
+    const expectedId = context.extension.issue.id;
+    if (expectedId != null && String(expectedId) !== String(issue.id)) throw new Error('Issue identity changed.');
+    ari = issueAri(context.cloudId, issue.id);
+  }
   catch { return { status: 'unavailable', message: 'Jira issue ID or site context is unavailable.' }; }
   try { return parseGraphResult(await queryGraph(LINKED_PR_QUERY, { id: ari })); }
   catch { return { status: 'unavailable', message: 'Teamwork Graph is unavailable to the current user or site.' }; }

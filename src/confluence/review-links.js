@@ -1,3 +1,4 @@
+import {editSnapshot} from '../backend/edit-catalog.js';
 import api,{route} from '@forge/api';
 import {kvs,WhereConditions} from '@forge/kvs';
 import {randomUUID} from 'node:crypto';
@@ -32,7 +33,10 @@ export async function saveReviewLink({context,payload}){
  }else if(payload.kind==='page'){
    const page=await getConfluencePage({payload:{pageId:payload.pageId}});
    if(page.status!=='available'||!page.page.version)throw Error('Could not verify this page version.');
-   await kvs.set(key+'page:'+page.page.id+':'+page.page.version,{kind:'page',pageId:page.page.id,version:page.page.version,at:new Date().toISOString()});
+   const reference='page:'+page.page.id+':'+page.page.version;
+   const previous=await kvs.get(key+reference);
+   await kvs.set(key+reference,{kind:'page',pageId:page.page.id,version:page.page.version,at:new Date().toISOString()});
+   return {saved:true,[editSnapshot]:{key:reference,before:Boolean(previous),after:true}};
  }else throw Error('Unknown source.');
  return {saved:true};
 }

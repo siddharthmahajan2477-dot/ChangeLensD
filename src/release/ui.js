@@ -1,3 +1,5 @@
+import {reportButtons} from '../navigation/report-download.js';
+import {reportPresentation} from '../navigation/report-presentation.js';
 import { inlineConfirmation } from '../navigation/confirmation.js';
 
 function node(tag, text) {
@@ -49,16 +51,26 @@ export function mountReleaseSetup(anchor, invoke, {embedded = false} = {}) {
   for (const step of [
     'Configure project approvers in Project workflow rules.',
     'Save the required check names in Project checklist template.',
-    'Enable Bitbucket OAuth with Pipelines read access, then save the release policy below.',
-    'Run the connection check. In a Jira issue, save the branch commit, pipeline UUID and test step UUID.'
+    'Choose a CI provider and save the release policy below.',
+    'Run the connection check, then save the exact commit and CI run identifiers on the Jira issue.'
   ]) steps.append(node('li', step));
   const settings = node('details');
   settings.append(node('summary', 'Project release policy'));
   const form = node('form');
+  const providerLabel = node('label', 'CI provider');
+  const provider = node('select');
+  provider.name = 'provider';
+  provider.add(new Option('Bitbucket Pipelines', 'bitbucket'));
+  provider.add(new Option('GitHub Actions', 'github'));
+  providerLabel.append(provider);
+  form.append(providerLabel);
   const fields = {
+    provider,
     workspace: input(form, 'workspace', 'Bitbucket workspace slug'),
     repository: input(form, 'repository', 'Repository slug'),
     repoUuid: input(form, 'repoUuid', 'Bitbucket repository UUID'),
+    githubRepoId: input(form, 'githubRepoId', 'GitHub repository ID', { inputMode: 'numeric' }),
+    githubJobName: input(form, 'githubJobName', 'Required GitHub job name'),
     branch: input(form, 'branch', 'Release branch'),
     environment: input(form, 'environment', 'Release environment'),
     selector: input(form, 'selector', 'Custom pipeline for this environment'),
@@ -70,8 +82,8 @@ export function mountReleaseSetup(anchor, invoke, {embedded = false} = {}) {
   };
   const passportEnabled = input(form, 'passportEnabled', 'Require an artifact-bound Release Passport', { type: 'checkbox', required: false });
   fields.passportEnabled = passportEnabled;
+  fields.buildKey = input(form, 'buildKey', 'Build signing public key (required for signed reports or Passport)', { maxLength: 256, required: false });
   const trustKeys = [
-    ['buildKey', 'Build signing public key'],
     ['deploymentKey', 'Deployment signing public key'],
     ['rolloutKey', 'Rollout signing public key']
   ].map(([name, label]) => {
@@ -80,10 +92,13 @@ export function mountReleaseSetup(anchor, invoke, {embedded = false} = {}) {
     return key;
   });
   const syncTrust = () => {
+    const github = provider.value === 'github';
+    fields.buildKey.disabled = fields.buildKey.parentElement.hidden = github && !passportEnabled.checked;
+    fields.buildKey.required = !passportEnabled.disabled && passportEnabled.checked;
     for (const key of trustKeys) {
-      key.disabled = !passportEnabled.checked;
-      key.required = passportEnabled.checked;
-      key.parentElement.hidden = !passportEnabled.checked;
+      key.disabled = passportEnabled.disabled || !passportEnabled.checked;
+      key.required = !key.disabled;
+      key.parentElement.hidden = key.disabled;
     }
   };
   syncTrust();
@@ -113,18 +128,34 @@ export function mountReleaseSetup(anchor, invoke, {embedded = false} = {}) {
   settings.append(form);
   const status = liveStatus();
   panel.append(steps, settings, status);
-  button(panel, 'Test Bitbucket connection', event => busy(event.currentTarget, status, async () => {
+  button(panel, 'Test saved CI connection', event => busy(event.currentTarget, status, async () => {
     const result = await invoke('checkReleaseConnection');
     status.textContent = result.message;
   }));
+  function syncProvider() {
+    const github = provider.value === 'github';
+    for (const name of ['repoUuid', 'configSource', 'minTests']) {
+      fields[name].disabled = fields[name].parentElement.hidden = github;
+    }
+    for (const name of ['githubRepoId', 'githubJobName']) {
+      fields[name].disabled = fields[name].parentElement.hidden = !github;
+    }
+    fields.workspace.parentElement.firstChild.textContent = github ? 'GitHub organization or user' : 'Bitbucket workspace slug';
+    fields.selector.parentElement.firstChild.textContent = github ? 'GitHub workflow ID' : 'Custom pipeline for this environment';
+    syncTrust();
+  }
+  provider.addEventListener('change', syncProvider);
+  syncProvider();
   invoke('getReleasePolicy').then(({ policy, oauthEnabled }) => {
     if (policy) for (const [name, control] of Object.entries(fields)) {
       if (control.type === 'checkbox') control.checked = policy[name] === true;
-      else control.value = policy[name] ?? '';
+      else control.value = policy[name] ?? (name === 'provider' ? 'bitbucket' : name === 'minTests' ? '1' : '');
     }
     syncPactFields();
-    syncTrust();
-    status.textContent = oauthEnabled ? 'Bitbucket OAuth is enabled. Test your connection.' : 'Bitbucket OAuth setup is pending.';
+    syncProvider();
+    status.textContent = provider.value === 'github'
+      ? 'GitHub evidence uses a project-bound Forge credential. Test the saved connection.'
+      : oauthEnabled ? 'Bitbucket OAuth is enabled. Test your connection.' : 'Bitbucket OAuth setup is pending.';
     save.disabled = false;
   }).catch(() => { status.textContent = 'Could not load release policy. Reload and check Jira access.'; });
   form.addEventListener('submit', event => {
@@ -133,7 +164,7 @@ export function mountReleaseSetup(anchor, invoke, {embedded = false} = {}) {
     void busy(save, status, async () => {
       const payload = Object.fromEntries(new FormData(form));
       payload.requireConsumerReview = fields.requireConsumerReview.checked;
-      payload.passportEnabled = fields.passportEnabled.checked;
+      payload.passportEnabled = !fields.passportEnabled.disabled && fields.passportEnabled.checked;
       await invoke('saveReleasePolicy', payload);
       status.textContent = 'Release policy saved. Run the connection check.';
     });
@@ -151,7 +182,8 @@ export function mountReleaseReadiness(anchor, invoke, router) {
   const fields = {
     commit: input(targetForm, 'commit', 'Full commit SHA', { maxLength: 40 }),
     runId: input(targetForm, 'runId', 'Bitbucket pipeline UUID', { maxLength: 38 }),
-    stepId: input(targetForm, 'stepId', 'Bitbucket step UUID', { maxLength: 38 })
+    stepId: input(targetForm, 'stepId', 'Bitbucket step UUID', { maxLength: 38 }),
+    pullRequest: input(targetForm, 'pullRequest', 'GitHub pull request number (optional)', { required: false, inputMode: 'numeric', maxLength: 16 })
   };
   const artifact = input(targetForm, 'artifact', 'Artifact digest (sha256:…)', { maxLength: 71, required: false, disabled: true });
   fields.artifact = artifact;
@@ -180,6 +212,11 @@ export function mountReleaseReadiness(anchor, invoke, router) {
     resultPanel.replaceChildren();
     const view = await invoke('getReleaseReadiness');
     targetForm.hidden = !view.canEdit;
+    const github = view.provider === 'github';
+    fields.runId.parentElement.firstChild.textContent = github ? 'GitHub Actions run ID' : 'Bitbucket pipeline UUID';
+    fields.stepId.parentElement.firstChild.textContent = github ? 'GitHub Actions job ID' : 'Bitbucket step UUID';
+    fields.pullRequest.disabled = fields.pullRequest.parentElement.hidden = !github;
+    if (!view.target) for (const control of Object.values(fields)) control.value = '';
     artifact.disabled = attestation.disabled = !view.passportEnabled;
     artifact.required = attestation.required = view.passportEnabled;
     artifact.parentElement.hidden = attestationLabel.hidden = !view.passportEnabled;
@@ -230,9 +267,14 @@ export function mountReleaseReadiness(anchor, invoke, router) {
   pack.readOnly = true;
   pack.setAttribute('aria-label', 'Release evidence pack JSON');
   panel.append(pack);
+  let packData;
+  const resetPack = reportButtons(panel,'ChangeLens release evidence',()=>packData,reportPresentation('workspace'));
   button(panel, 'Download my approval records', event => busy(event.currentTarget, status, async () => {
+    packData = undefined;
+    resetPack();
     const data = await invoke('exportReleaseApprovals');
     if (!data.rows.length) { status.textContent = 'No approval records found for your account on this issue.'; return; }
+    packData = data;
     const json = JSON.stringify(data, null, 2);
     pack.hidden = false;
     pack.value = json;
@@ -279,9 +321,14 @@ export function mountReleaseReadiness(anchor, invoke, router) {
         : view.artifact.reason));
     }
     if (view.ci) {
-      resultPanel.append(node('h3', 'Bitbucket Pipelines'), node('p', `Evidence: ${view.ci.status}`));
+      const github = view.ci.provider === 'github';
+      resultPanel.append(node('h3', github ? 'GitHub Actions' : 'Bitbucket Pipelines'), node('p', `Evidence: ${view.ci.status}`));
+      if (github && view.ci.testStep) resultPanel.append(node('p', `Passed: ${view.ci.jobName} / ${view.ci.testStep}`));
       if (view.ci.counts) resultPanel.append(node('p', `${view.ci.counts.passed} passed · ${view.ci.counts.failed} failed · ${view.ci.counts.total} reported`));
-      if (view.ci.link) button(resultPanel, 'Open Bitbucket run', () => router.open(view.ci.link).catch(() => { status.textContent = 'Could not open the Bitbucket run.'; }));
+      if (view.ci.link) button(resultPanel, github ? 'Open GitHub Actions run' : 'Open Bitbucket run',
+        () => router.open(view.ci.link).catch(() => { status.textContent = 'Could not open the CI run.'; }));
+      if (view.ci.pullRequestLink) button(resultPanel, 'Open linked GitHub pull request',
+        () => router.open(view.ci.pullRequestLink).catch(() => { status.textContent = 'Could not open the GitHub pull request.'; }));
       for (const reason of view.ci.reasons) resultPanel.append(node('p', reason));
     }
     if (view.checks) {
@@ -314,7 +361,9 @@ export function mountReleaseReadiness(anchor, invoke, router) {
       }
       if (view.pact.partial) resultPanel.append(node('p', `Displaying ${view.pact.rows.length} of ${view.pact.observed} rows.`));
     }
-    if (view.priorApproval) resultPanel.append(node('p', 'A previous approval exists. The current snapshot needs a fresh review.'));
+    if (view.approvalStatus === 'superseded') resultPanel.append(node('p', 'A previous approval exists. Request a fresh review of the current release snapshot.'));
+    if (view.approvalStatus === 'missing') resultPanel.append(node('p', 'No approval is recorded for this release snapshot.'));
+    if (view.approvalStatus === 'unverifiable') resultPanel.append(node('p', 'Unable to verify approval. Check the approval record before proceeding.'));
     if (view.approval) resultPanel.append(node('p', `Approved on ${new Date(view.approval.at).toLocaleString()}.`));
     if (view.status === 'ready' && !view.approval && !view.canApprove) resultPanel.append(node('p', 'A configured approver other than the target author must approve this snapshot.'));
   }
@@ -330,7 +379,10 @@ export function mountReleaseReadiness(anchor, invoke, router) {
       const row = node('section');
       row.append(node('h4', `${event.kind === 'deployment' ? 'Deployment' : 'Canary analysis'} · ${event.state}`),
         node('p', `${new Date(event.at).toLocaleString()} · ${event.subject.environment} · ${event.subject.artifact}`),
-        node('p', `Deployment ${event.deploymentId} · Approval ${event.approval.slice(0, 12)}`));
+        node('p', `Deployment ${event.deploymentId} · Approval ${event.approval.slice(0, 12)}`),
+        node('p', `Release commit · ${event.subject.commit}`));
+      if (event.controller) row.append(node('p', `Controller · ${event.controller}`));
+      if (event.restored) row.append(node('p', `Restored commit ${event.restored.commit} · Artifact ${event.restored.artifact}`));
       if (event.runUrl) button(row, 'Open controller run', () => router.open(event.runUrl).catch(() => {
         outcomeStatus.textContent = 'Could not open the controller run.';
       }));

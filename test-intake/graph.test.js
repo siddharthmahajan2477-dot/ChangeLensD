@@ -28,3 +28,15 @@ test('Graph error categories are actionable without exposing server messages', (
   const invalid = parseGraphResult({ errors: [{ extensions: { code: 'GRAPHQL_VALIDATION_FAILED' } }] });
   assert.match(invalid.message, /validate/);
 });
+
+test('Graph rejects a changed issue identity and bounds duplicate records', async () => {
+  let queries = 0;
+  const stale = {...context,extension:{issue:{key:'CLTEST-3',id:'10002'}}};
+  const result = await readLinkedPullRequests(stale,{readIssue:async()=>issue,queryGraph:async()=>{queries++;return graph();}});
+  assert.equal(result.status,'unavailable');
+  assert.equal(queries,0);
+  const edge = {node:{__typename:'ExternalPullRequest',id:'pr',url:'https://bitbucket.org/team/repo/pull-requests/1'}};
+  const parsed = parseGraphResult(graph(Array(28).fill(edge)));
+  assert.equal(parsed.requests.length,1);
+  assert.equal(parsed.omitted,27);
+});

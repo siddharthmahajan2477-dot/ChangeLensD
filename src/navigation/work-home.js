@@ -1,6 +1,15 @@
+import {mountChangeReview} from './change-review.js';
+import {reportButtons} from './report-download.js';
+import {mapFeatures} from './diagram-catalog.js';
+import { tasksForIssue } from './issue-tasks.js';
 import {criterionWarning} from '../bitbucket/pr-warnings.js';
 import { mountReleaseSetup } from '../release/ui.js';
 import { taskGroups } from './task-groups.js';
+import { summaryAction } from './change-status-summary.js';
+import { mountCloudConnections } from './cloud-connections-ui.js';
+import { mountCloudReview } from './cloud-review-ui.js';
+import { mountAiConnections } from './ai-connections-ui.js';
+import { reportPresentation } from './report-presentation.js';
 
 function node(tag, text) {
   const item = document.createElement(tag);
@@ -16,6 +25,7 @@ function button(text, click) {
 }
 const integrations = [
   ['Bitbucket Cloud', 'Authorize repository access', 'Bitbucket Cloud Pull Request Lookup', 'oauthEnabled'],
+  ['GitHub Actions', 'Configure GitHub release evidence', 'Guided Release Readiness Setup'],
   ['Bitbucket Pipelines and Passport', 'Configure project release policy', 'Guided Release Readiness Setup', 'policy'],
   ['Postmark email', 'Review intake and delivery records', 'Email Intake Recovery', 'mail'],
   ['Confluence', 'Open page reader', 'Confluence Page Reader'],
@@ -29,6 +39,7 @@ const integrations = [
 ];
 const setupSteps = {
   'Bitbucket Cloud': 'A deployment admin configures the Bitbucket OAuth consumer with repository, PR and Pipelines read access. Save the repository in Project release policy below, then authorize your account during the access check.',
+  'GitHub Actions': 'Select GitHub Actions in Project release policy. A Forge administrator supplies a read-only credential bound to this Jira project and GitHub repository. Save the policy, then test the saved connection.',
   'Bitbucket Pipelines and Passport': 'Set the branch, pipeline, required test step and evidence age in Project release policy. For Passport, enable artifact binding and enter the three public signing keys there. Keep private keys in the CI environment.',
   'Postmark email': 'The deployment admin binds the installation, project, allowed senders and issue type in Forge, sets encrypted webhook credentials, then connects the Postmark inbound stream. Use a real delivery receipt to confirm intake.',
   'Confluence': 'Enter the numeric ID of a page you can read with this Atlassian account.',
@@ -41,23 +52,108 @@ const setupSteps = {
   'Forge LLM': 'A deployment admin enables Forge model access and sets CL_LLM_ENABLED=true for this environment. Choose an issue and explicitly request one model call to verify the release brief.'
 };
 const issueChecks = new Set(['Teamwork Graph','Rovo','Atlassian MCP','Pact','Argo','Forge LLM']);
-export function mountWorkHome({hero, surface, invoke, openFeature, openIssue}) {
+export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mountReports, onArea}) {
   const home = node('section');
   home.className = 'cl-work-home';
   const nav = node('nav');
   nav.setAttribute('aria-label','Workspace destinations');
   const body = node('div');
-  home.append(nav,body);
+  const areas = node('nav');
+  areas.className = 'cl-home-areas';
+  areas.setAttribute('aria-label', 'ChangeLens home');
+  const reports = node('details');
+  reports.className = 'cl-home-reports';
+  const reportAnchor = node('div');
+  reportAnchor.hidden = true;
+  reports.append(node('summary', 'Workspace reports'), reportAnchor);
+  mountReports(reportAnchor);
+  home.append(areas, nav, body, reports);
   hero.after(home);
+  let taskMode = false, mine = false;
+  let taskPages = [null];
   let destination, generation = 0, selected = '';
   const tabs = new Map();
+  const areaButtons = new Map();
 
+  async function openIssueFeature(feature, status) {
+    try {
+      if (surface === 'issue') return openFeature(feature);
+      if (selected) return await openIssue(selected, feature);
+      status.textContent = 'Choose a Jira issue in Today first.';
+    } catch {
+      status.textContent = 'Could not open that issue. Check Jira access and retry.';
+    }
+  }
+
+  function chooseArea(area,cloudSetup) {
+    ++generation;
+    areaButtons.forEach((control, id) => control.setAttribute('aria-pressed', String(id === area)));
+    nav.hidden = reports.hidden = area !== 'workspace';
+    onArea(area);
+    if (area === 'workspace') {
+      if (!cloudSetup?.skipDestination) return choose(destination || 'Today');
+      return;
+    }
+    const status = node('p');
+    status.setAttribute('role', 'status');
+    if (area === 'cloud') {
+      const checklist = node('div');
+      checklist.className = 'cl-home-actions';
+      checklist.append(
+        button('Open release review', () => openIssueFeature('Release Readiness Dashboard', status)),
+        button('View deployment records', () => openIssueFeature('Signed Deployment and Rollback Records', status)),
+        button('Release policy and CI connections', () => openFeature('Guided Release Readiness Setup'))
+      );
+      body.replaceChildren(node('h2', 'Deployment & Recovery (Cloud)'));
+      if (selected) body.append(node('p', 'Current issue · ' + selected));
+      body.append(checklist, status);
+      const version = generation;
+      if (surface === 'issue' || selected) mountCloudReview(body, invoke, {
+        issueKey: surface === 'project' ? selected : undefined, active: () => version === generation, cloudSetup
+      });
+      else {
+        mountCloudConnections(body,invoke,() => {},cloudSetup);
+        body.append(button('Choose a Jira issue in Today', () => { destination = 'Today'; chooseArea('workspace'); }));
+      }
+      return;
+    }
+    body.replaceChildren(node('h2', 'AI Connections'));
+    const version = generation;
+    mountAiConnections(body,invoke,{
+      issueKey:surface==='project' ? selected || undefined : undefined,
+      hasIssue:surface==='issue' || Boolean(selected),
+      active:()=>version===generation,
+      chooseIssue:()=>{destination='Today';chooseArea('workspace');}
+    });
+  }
+
+  for (const [id, title, description] of [
+    ['workspace', 'ChangeLens Workspace', 'Jira changes, next actions and evidence'],
+    ['cloud', 'Deployment & Recovery (Cloud)', 'Release approvals and deployment records'],
+    ['ai', 'AI Connections', 'Connect an external MCP client and review AI actions']
+  ]) {
+    const control = button('', () => chooseArea(id));
+    control.append(node('strong', title), node('span', description));
+    areaButtons.set(id, control);
+    areas.append(control);
+  }
+
+  function workflowPage(group, issueKey, back) {
+    ++generation;
+    body.replaceChildren(button('Back',back),node('h2',group.title));
+    if (issueKey) body.append(node('p',issueKey));
+    for (const feature of group.features) {
+      body.append(button(feature,async()=>{
+        try {
+          if(surface==='project' && issueKey && mapFeatures.get(feature)?.issue) await openIssue(issueKey,feature);
+          else openFeature(feature);
+        } catch {body.append(node('p','Could not open the selected workflow.'));}
+      }));
+    }
+  }
   function workflows(place, target) {
     for (const group of taskGroups.filter(group => group.destination === place)) {
-      const details = node('details');
-      details.append(node('summary', group.title));
-      for (const name of group.features) details.append(button(name, () => openFeature(name)));
-      target.append(details);
+      target.append(button(group.title,()=>workflowPage(group,selected,()=>choose(place))));
     }
   }
   function choose(place) {
@@ -69,6 +165,15 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue}) {
     else if (place === 'Today') void today(version);
     else workflows(place,body);
   }
+  function nextAction(container,label,detail,run) {
+    const section=node('section');
+    section.className='cl-home-next-action';
+    const primary=button(label,run);
+    primary.classList.add('cl-next-primary');
+    section.append(node('h3','Next action'),node('p',detail),primary);
+    container.append(section);
+  }
+
   async function today(version) {
     const panel = node('section');
     const proof = node('div');
@@ -86,22 +191,90 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue}) {
     addStep('Review the verdict below. Follow its next action to inspect missing evidence or open the matching run.');
     addStep('When the candidate is verified, review the release and its artifact before communicating the outcome.');
     guide.append(steps,button('Set up evidence sources',()=>choose('Connections')));
-    body.append(guide,panel);
-    workflows('Today',body);
+    const toggleTasks = () => { taskMode = !taskMode; choose('Today'); };
+    body.append(button(taskMode ? 'Back to Today' : 'Open task list', toggleTasks));
+    if (taskMode) body.append(node('h3','Task list'),panel);
+    else {
+      body.append(panel, guide);
+      const shortcuts = node('details');
+      shortcuts.append(node('summary', 'More workflows'));
+      workflows('Today', shortcuts);
+      body.append(shortcuts);
+    }
     let request = 0;
     async function load() {
       const id = ++request;
       proof.replaceChildren(node('p','Loading criteria…'));
       try {
-        const data = await invoke('getTodayCriteria',selected && surface === 'project' ? {issueKey:selected} : {});
+        const [data, context] = await Promise.all([
+          invoke('getTodayCriteria', selected && surface === 'project' ? {issueKey:selected} : {}),
+          (surface === 'issue' ? invoke('getIssueContext') :
+            invoke('lookupReportedIssue', { issueKey: selected }).then(result => result.issue)).catch(() => null)
+        ]);
         if (version !== generation || request !== id) return;
-        proof.replaceChildren(node('h3',data.issueKey));
+        const issue = context?.key === data.issueKey ? context : null;
+        if (surface === 'issue') selected = data.issueKey;
+        proof.replaceChildren(node('h3', [data.issueKey, issue?.summary].filter(Boolean).join(' · ')));
+        if(data.notification) proof.append(node('p','Jira notification: '+data.notification));
         const route = (feature) => surface === 'issue' ? openFeature(feature) : openIssue(data.issueKey,feature).catch(() => proof.append(node('p','Could not open the Jira issue.')));
-        if (!data.criteria.length) {
-          guide.open=true;
-          proof.append(node('p',data.status === 'none' ? 'Save an acceptance checklist to begin reviewing this issue.' : 'Review the saved checklist before evaluating proof.'),
-            button(surface === 'issue' ? 'Open checklist' : 'Open Jira issue',()=>route('Saved Review Checklists')));
+        if (taskMode) {
+          const release = await invoke('getTaskRelease',surface==='project'?{issueKey:data.issueKey}:{}).catch(()=>null);
+          if(version!==generation || request!==id)return;
+          const tasks = tasksForIssue(data,release);
+          if(release?.unavailable?.length) proof.append(node('p','Evidence unavailable · '+release.unavailable.join(', ')));
+          if (!release) proof.append(node('p','Release evidence unavailable.'));
+          const partial = !release || release.unavailable?.length || !['found','none'].includes(data.status);
+          proof.append(node('p', (partial ? 'Partial task coverage · ' : '') +
+            tasks.filter(task=>task.complete).length+' of '+tasks.length+' shown tasks complete'));
+          const pending=tasks.find(task=>!task.complete);
+          const openTask=task=>surface==='project' && mapFeatures.get(task.feature)?.project &&
+            !mapFeatures.get(task.feature)?.issue ? openFeature(task.feature) : route(task.feature);
+          if(pending) nextAction(proof,'Review blocked check',pending.title,()=>openTask(pending));
+          for (const task of tasks) {
+            const row = node('article');
+            const label = node('label');
+            const check = node('input');
+            check.type='checkbox'; check.disabled=true; check.checked=task.complete;
+            label.append(check,' '+task.title);
+            row.append(label,node('p',task.detail),button('Open task',()=>surface==='project' && mapFeatures.get(task.feature)?.project && !mapFeatures.get(task.feature)?.issue ? openFeature(task.feature) : route(task.feature)));
+            proof.append(row);
+          }
+          const label=node('label','Open workflow ');
+          const picker=node('select');
+          for(const group of taskGroups) picker.add(new Option(group.title,group.title));
+          label.append(picker);
+          proof.append(label,button('Open workflow',()=>{
+            const group=taskGroups.find(item=>item.title===picker.value);
+            workflowPage(group,data.issueKey,()=>choose('Today'));
+          }));
+          return;
         }
+        const action = summaryAction(data);
+        const overview = node('dl');
+        overview.className = 'cl-home-snapshot';
+        const verified = data.criteria.filter(check => check.verdict === 'Verified').length;
+        for (const [term, value] of [
+          ['Current situation', issue ? [issue.status, issue.assignee].filter(Boolean).join(' · ') || 'Issue status unavailable' : 'Issue status unavailable'],
+          ['Current evidence', data.status === 'found' && data.criteria.length
+            ? verified + ' of ' + data.criteria.length + ' criteria verified' : 'No verified criteria available']
+        ]) overview.append(node('dt', term), node('dd', value));
+        nextAction(proof,action.label,action.detail,()=>route(action.feature));
+        const nextActions = node('div');
+        nextActions.className = 'cl-home-actions';
+        nextActions.append(button('Check deployment', () => chooseArea('cloud')));
+        proof.append(overview, nextActions);
+
+        const activity = node('details');
+        activity.append(node('summary', 'Changes done'));
+        const completed = data.criteria.filter(check => check.verdict === 'Verified');
+        for (const check of completed) activity.append(node('p', check.name + ' · Verified'));
+        if (!completed.length) activity.append(node('p', 'No verified criteria in this review.'));
+        activity.append(button('Open Jira change history', () => route('Jira Change Timeline')));
+        proof.append(activity);
+        const evidence = node('details');
+        evidence.append(node('summary', 'Acceptance criteria and proof'));
+        reportButtons(evidence,'ChangeLens issue '+data.issueKey,()=>data,reportPresentation('workspace'));
+        if (!data.criteria.length) evidence.append(node('p', action.detail));
         const warningsPanels=[];
         for (const receipt of data.criteria) {
           const card = node('article');
@@ -120,7 +293,7 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue}) {
           const warnings = node('div');
           warningsPanels.push(warnings);
           card.append(warnings);
-          proof.append(card);
+          evidence.append(card);
         }
         if (warningsPanels.length) {
           const scan=button('Show linked PR warning signs',async()=>{
@@ -135,6 +308,8 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue}) {
                 if(!results.rows.length)panel.append(node('p','Link a Bitbucket PR to this issue and check access.'));
                 for(const row of results.rows){
                   panel.append(node('strong',row.link));
+                  if(row.review) panel.append(node('p',row.review.title+' · '+row.review.state+' · '+(row.review.commit || 'Unknown commit')),
+                    node('p','Approvals: '+(row.review.approvals ?? 'Unknown')+' · Changes requested: '+(row.review.changesRequested ?? 'Unknown')));
                   if(row.status==='Diff unavailable')panel.append(node('p',row.status+' · '+row.reason+' '+row.next));
                   else if(!row.warnings.length)panel.append(node('p','None of these 3 checks fired (test removal, skip markers, test/source co-edit).'));
                   else for(const warn of row.warnings)panel.append(node('p',warn.label+' · '+warn.path+' · '+warn.reason+' '+warn.next));
@@ -143,22 +318,39 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue}) {
             }catch{for(const panel of warningsPanels)panel.replaceChildren(node('p','Diff unavailable · Check Jira and Bitbucket access, then retry.'));}
             finally{scan.disabled=false;}
           });
-          proof.insertBefore(scan,proof.querySelector('article'));
+          evidence.insertBefore(scan,evidence.querySelector('article'));
         }
-        if (data.commit) proof.append(node('small','Candidate commit · '+data.commit));
+        if (data.commit) evidence.append(node('small','Candidate commit · '+data.commit));
+        proof.append(evidence);
       } catch {
-        if (version === generation && request === id) proof.replaceChildren(node('p','Criteria unavailable. Check issue access and refresh.'));
+        if (version === generation && request === id) proof.replaceChildren(node('p','Criteria unavailable. Check issue access and retry.'),button('Retry criteria',load));
       }
     }
     if (surface === 'project') {
       panel.append(node('p','Loading recent Jira changes…'));
       try {
-        const {issues} = await invoke('getRecentIssues');
+        const page = taskMode ? await invoke('getTaskIssues',{mine,cursor:taskPages.at(-1)}) : await invoke('getRecentIssues');
+        const {issues}=page;
         if (version !== generation) return;
         panel.replaceChildren();
+        if(taskMode){
+          const filters=node('nav');
+          filters.setAttribute('aria-label','Filter task issues');
+          for(const [title,value] of [['My tasks',true],['All tasks',false]]){
+            const filter=button(title,()=>{mine=value;taskPages=[null];choose('Today');});
+            filter.setAttribute('aria-pressed',String(mine===value));
+            filters.append(filter);
+          }
+          const previous=button('Previous',()=>{taskPages.pop();choose('Today');});
+          previous.disabled=taskPages.length===1;
+          const next=button('Next',()=>{taskPages.push(page.next);choose('Today');});
+          next.disabled=!page.next;
+          filters.append(previous,node('span','Page '+taskPages.length),next);
+          panel.append(filters);
+        }
         if (!issues.length) {
-          guide.open=true;
-          panel.append(node('p','No visible Jira changes.'),button('Report a change',()=>openFeature('Jira Change Reporting')));
+          selected='';
+          nextAction(panel,'Report a change','No Jira changes are visible in this project yet.',()=>openFeature('Jira Change Reporting'));
           return;
         }
         const label=node('label','Review a recent issue'), select=node('select');
@@ -172,18 +364,26 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue}) {
         return;
       }
     }
-    panel.append(button('Refresh criteria',load),proof);
+    if (taskMode) {
+      const refreshOnReturn = () => {
+        if (generation !== version || !panel.isConnected) window.removeEventListener('focus',refreshOnReturn);
+        else void load();
+      };
+      window.addEventListener('focus',refreshOnReturn);
+    }
+    panel.append(button(taskMode ? 'Refresh task evidence' : 'Refresh criteria',load),proof);
     await load();
   }
-  async function connections(version) {
+  async function connections(version, activeName, embedded = false) {
     const grid=node('div');
     grid.className='cl-connection-grid';
-    body.append(button('Refresh settings',()=>choose('Connections')),grid);
+    if (!embedded) body.append(button(activeName ? 'Back to connections' : 'Refresh settings',()=>choose('Connections')));
+    body.append(grid);
     const policy = node('details');
     policy.append(node('summary','Configure project release policy'));
     const anchor = node('div');
     policy.append(anchor);
-    body.insertBefore(policy,grid);
+    if (!activeName || ['Bitbucket Cloud','Bitbucket Pipelines and Passport','GitHub Actions','Pact','Argo'].includes(activeName)) body.insertBefore(policy,grid);
     let mounted = false;
     policy.addEventListener('toggle',()=>{
       if (policy.open && !mounted) { mounted=true; mountReleaseSetup(anchor,invoke,{embedded:true}); }
@@ -193,11 +393,27 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue}) {
     for(const [name,,,field] of integrations) {
       const card=node('article'), status=node('p',field ? (state ? (state[field] ? 'Configured' : 'Setup required') : 'Settings unavailable') : 'Verification pending');
       status.setAttribute('role','status');
-      card.append(node('h3',name),status);
+      const fix=node('div');
+      fix.className='cl-inline-feedback';
+      fix.append(status);
+      function recovery(label,run) {
+        fix.replaceChildren(status,button(label,run));
+      }
+      card.append(node('h3',name),fix);
+      if (!activeName) {
+        card.append(button('Open setup',()=>{
+          body.replaceChildren(node('h2',name));
+          void connections(++generation,name);
+        }));
+        grid.append(card);
+        continue;
+      }
+      if (name!==activeName) continue;
       const setup=node('details');
+      setup.open=!embedded;
       setup.append(node('summary','Setup and verification'),node('p',setupSteps[name]));
       card.append(setup);
-      if (['Bitbucket Cloud','Bitbucket Pipelines and Passport','Pact','Argo'].includes(name)) {
+      if (['Bitbucket Cloud','Bitbucket Pipelines and Passport','GitHub Actions','Pact','Argo'].includes(name)) {
         setup.append(button('Edit project policy',()=>{policy.open=true;policy.querySelector('summary').focus();}));
       }
       if (issueChecks.has(name)) {
@@ -246,13 +462,38 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue}) {
         });
         setup.append(check,controls);
       }
-      if(name==='Bitbucket Cloud'||name==='Bitbucket Pipelines and Passport') {
-        const verify=button('Check repository and pipeline access',async()=>{
+      if (name==='Bitbucket Cloud') {
+        const signIn=button('Sign in to Bitbucket',async()=>{
+          signIn.disabled=true;
+          try {
+            const result=await invoke('authorizeBitbucket');
+            status.textContent=result.message;
+            if(result.status==='connected') fix.replaceChildren(status);
+            else recovery('Open release policy',()=>{policy.open=true;policy.querySelector('summary').focus();});
+          }
+          catch {
+            status.textContent='Bitbucket authorization did not complete.';
+            recovery('Retry sign-in',()=>signIn.click());
+          }
+          finally {signIn.disabled=false;}
+        });
+        signIn.dataset.bitbucketSignin='';
+        setup.append(signIn);
+      }
+      if(name==='Bitbucket Cloud'||name==='Bitbucket Pipelines and Passport'||name==='GitHub Actions') {
+        const verify=button(name==='GitHub Actions'?'Test saved GitHub connection':'Check repository and pipeline access',async()=>{
           verify.disabled=true;
           try {
             const result=await invoke('checkReleaseConnection');
             status.textContent=result.message+' · '+new Date().toLocaleTimeString();
-          } catch {status.textContent='Check failed. Review authorization and retry.';}
+            if(result.status==='connected') fix.replaceChildren(status);
+            else if(name==='Bitbucket Cloud' && result.reason==='access-denied') {
+              recovery('Sign in to Bitbucket',()=>setup.querySelector('[data-bitbucket-signin]')?.click());
+            } else recovery('Open release policy',()=>{policy.open=true;policy.querySelector('summary').focus();});
+          } catch {
+            status.textContent='Connection check failed.';
+            recovery('Retry connection check',()=>verify.click());
+          }
           finally {verify.disabled=false;}
         });
         setup.append(verify);
@@ -267,6 +508,12 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue}) {
         setup.append(verify);
       }
       if(name==='Confluence'){
+        setup.append(button('Pin a whiteboard decision', async () => {
+          const name = 'Pin a Confluence whiteboard decision';
+          if (surface !== 'project' || !selected) return openFeature(name);
+          try { await openIssue(selected,name); }
+          catch { status.textContent = 'Could not open the selected Jira issue.'; }
+        }));
         const input=node('input');
         input.placeholder='Page ID';input.setAttribute('aria-label','Confluence page ID');
         const verify=button('Check page access',async()=>{
@@ -289,11 +536,37 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue}) {
     if(place==='Customers')tab.hidden=true;
     tabs.set(place,tab);nav.append(tab);
   }
+  nav.append(button('Review changes',()=>{
+    const version=++generation;
+    tabs.forEach(tab=>tab.setAttribute('aria-pressed','false'));
+    void mountChangeReview({body,invoke,back:()=>choose(destination),current:()=>generation===version,node,button});
+  }));
   const syncCrm = enabled => {
     tabs.get('Customers').hidden=!enabled;
     if(!enabled && destination==='Customers')choose('Today');
   };
   invoke('jiraCrm',{action:'overview'}).then(result=>syncCrm(result.enabled===true)).catch(()=>{});
-  choose('Today');
-  return syncCrm;
+  chooseArea('workspace');
+  function openConnection(action,back) {
+    const target=action.target;
+    if (target==='cloud') chooseArea('cloud',{open:true,environment:action.environment});
+    else if (target==='ai') chooseArea('ai');
+    else if (target==='jira') {
+      destination='Today';
+      chooseArea('workspace');
+    } else {
+      chooseArea('workspace',{skipDestination:true});
+      tabs.forEach((tab,key)=>tab.setAttribute('aria-pressed',String(key==='Connections')));
+      destination='Connections';
+      body.replaceChildren(node('h2',target));
+      void connections(++generation,target);
+    }
+    const targetNode=body.querySelector('h2') ?? body;
+    if (back) body.prepend(button('Back to Diagram',back));
+    targetNode.tabIndex=-1;
+    targetNode.focus({preventScroll:true});
+    home.scrollIntoView({block:'start'});
+  }
+
+  return {syncCrm,openConnection};
 }
