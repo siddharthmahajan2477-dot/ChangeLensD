@@ -1,3 +1,4 @@
+import {canAutomate} from '../config/automation-forge.js';
 import {editSnapshot} from '../backend/edit-catalog.js';
 import {acquireLease} from '../backend/storage-lease.js';
 import {kvs} from '@forge/kvs';
@@ -20,6 +21,7 @@ export async function issueCreated(event) {
       return response.json();
     },
     readConfig: async (projectId) => {
+      if (!await canAutomate(projectId, 'jiraIntake')) return null;
       const response = await api.asApp().requestJira(route`/rest/api/3/project/${projectId}/properties/changelens-intake-event-v1`, { headers });
       const rule = (await jsonOrMissing(response, 'Project settings'))?.value;
       return await permitsIntake(projectId, rule) ? rule : null;

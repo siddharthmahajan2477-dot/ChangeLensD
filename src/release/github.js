@@ -1,11 +1,33 @@
 import api from '@forge/api';
+import { kvs } from '@forge/kvs';
+import { savedGitHubAppToken } from './github-app.js';
 import { assessGitHubEvidence } from './github-assessment.js';
 
 export function githubRepositoryPath(policy) {
   return '/repos/' + policy.workspace + '/' + policy.repository;
 }
 
-export function githubClient(installationId, projectId, policy) {
+function credentialKey(projectId, policy) {
+  return 'cl-github-credential:' + projectId + ':' + policy.githubRepoId;
+}
+
+function usableToken(token) {
+  return typeof token === 'string' && /^[A-Za-z0-9_-]{8,512}$/.test(token);
+}
+
+export async function githubCredential(projectId, policy, token) {
+  if (!usableToken(token)) return { status: 'unavailable', message: 'Enter a valid GitHub repository token.' };
+  const result = await checkGitHubConnection(githubFetch(token), policy);
+  if (result.status !== 'connected') return result;
+  await kvs.setSecret(credentialKey(projectId, policy), { token });
+  return { ...result, provider: 'github' };
+}
+
+export async function githubClient(installationId, projectId, policy) {
+  const appToken = await savedGitHubAppToken(projectId, policy.githubRepoId);
+  if (appToken !== undefined) return typeof appToken === 'string' && /^[!-~]+$/.test(appToken) ? githubFetch(appToken) : null;
+  const saved = await kvs.getSecret(credentialKey(projectId, policy));
+  if (usableToken(saved?.token)) return githubFetch(saved.token);
   let token;
   try {
     const credentials = JSON.parse(process.env.CL_GITHUB_REPOSITORY_TOKENS || '{}');
@@ -13,8 +35,10 @@ export function githubClient(installationId, projectId, policy) {
   } catch {
     return null;
   }
-  if (typeof token !== 'string' || !token.trim()) return null;
+  return usableToken(token) ? githubFetch(token) : null;
+}
 
+export function githubFetch(token) {
   return async path => {
     try {
       const response = await api.fetch('https://api.github.com' + path, {
@@ -34,21 +58,22 @@ export function githubClient(installationId, projectId, policy) {
 }
 
 export async function checkGitHubConnection(fetch, policy) {
-  if (!fetch) return { status: 'unavailable', message: 'A Forge administrator must configure the GitHub repository credential for this project.' };
+  if (!fetch) return { status: 'unavailable', message: 'Verify your GitHub App in Connections.' };
   const path = githubRepositoryPath(policy);
   const [repo, branch, workflow] = await Promise.all([
     fetch(path), fetch(path + '/branches/' + encodeURIComponent(policy.branch)), fetch(path + '/actions/workflows/' + policy.selector)
   ]);
   if (String(repo.data?.id) !== policy.githubRepoId || branch.data?.name !== policy.branch ||
       String(workflow.data?.id) !== policy.selector || workflow.data?.state !== 'active') {
-    return { status: 'unavailable', message: 'Check the GitHub repository ID, branch and active workflow ID, and confirm repository read access.' };
+    return { status: 'unavailable', reason: [repo, branch, workflow].some(item => [401, 403].includes(item.status)) ? 'access-denied' : 'check-required',
+      message: 'Check the GitHub repository ID, branch and active workflow ID, and confirm repository read access.' };
   }
   return { status: 'connected', message: 'GitHub repository, branch and workflow access verified.' };
 }
 
 export async function readGitHubEvidence(fetch, policy, target, issueKey, now = Date.now()) {
   const unavailable = message => ({ status: 'unknown', provider: 'github', reasons: [message] });
-  if (!fetch) return unavailable('A Forge administrator must configure the GitHub repository credential for this project.');
+  if (!fetch) return unavailable('Verify your GitHub App in Connections.');
   const path = githubRepositoryPath(policy);
   const runPath = path + '/actions/runs/' + target.runId;
   const [branch, run, pull] = await Promise.all([

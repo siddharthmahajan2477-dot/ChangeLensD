@@ -47,3 +47,10 @@ test('connection details report verification age and explicit provider denial',(
     [['cloud:prod','Access denied']]);
   assert.equal(connectionRows({github:false},[],new Map()).find(row=>row.name==='GitHub Actions').status,'Setup needed');
 });
+
+test('credential saves turn only their verified provider green', () => {
+  assert.deepEqual(connectionCheck('saveGitHubCredential', {}, { status: 'connected' }), [['GitHub Actions', 'Connected']]);
+  assert.deepEqual(connectionCheck('savePactCredential', {}, { status: 'connected' }), [['Pact', 'Connected']]);
+  assert.deepEqual(connectionCheck('savePactCredential', {}, { status: 'unavailable' }), []);
+  assert.deepEqual(connectionCheck('getArgoConnectionSetup', {}, { url: 'https://example.test/hook' }), []);
+});

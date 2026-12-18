@@ -4,9 +4,11 @@ ChangeLens reads the Pact Broker matrix for the saved full commit SHA and the co
 
 ## Enable on the development site
 
-1. Configure Bitbucket OAuth first if it is part of the pilot. Run `node scripts/enable-pact.mjs https://your-broker.example.com` in the project directory to allow egress to the exact broker origin.
-2. In the target Forge environment set `CL_PACT_BROKER_ORIGIN`, `CL_PACT_PROVIDER`, `CL_PACT_INSTALLATION_ID`, and `CL_PACT_PROJECT_ID` to the approved broker origin, Pact provider name, Jira installation ID and numeric Jira project ID. Store `CL_PACT_BROKER_TOKEN` as an encrypted Forge variable. Use a dedicated read-only broker credential and a broker or access policy that limits visibility to the designated project audience. Broker data is read using that shared credential by users who can browse the configured Jira issue.
-3. Deploy and upgrade the development installation. Under **Release Readiness setup**, choose **Advisory** and enter the exact named environment in Pact Broker. Set a release target on a Jira issue. Use **Load release readiness** to see the Pact matrix result.
+1. Deploy the app and upgrade the Jira installation.
+2. As a Jira project administrator, open **Connections → Pact → Open setup**. Enter the public HTTPS broker origin, exact Pacticipant and a dedicated read-only token. Select **Verify and save connection** and approve broker access in Forge. ChangeLens reads that Pacticipant before storing the project credential in encrypted Forge storage. Use a token that limits data visibility to the designated Jira project audience.
+3. Under **Release Readiness setup**, choose **Advisory** and enter the exact Pact environment. Set a release target and load readiness. The connection test verifies broker access, while the issue check fetches the candidate's compatibility matrix.
+
+Existing deployment-managed broker, provider, installation, project and token variables remain a fallback when a project credential has not been saved. Keep the broker origin approved through Forge egress.
 
 Advisory mode shows results alongside the existing release checks. Required mode blocks approval when a recorded contract fails or the result is incomplete. Missing deployments, missing verification, unrecognized rows and an empty matrix stay unknown. The app reads up to 500 matrix rows and displays the first 50, with an evidence fingerprint that includes all assessed rows. The app does not publish contracts, trigger deployment or guarantee coverage of applications that have not published contracts.
 

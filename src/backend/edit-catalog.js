@@ -12,6 +12,7 @@ export const receiptRules = {
   saveTeamAction: ['Team action',saved],
   saveReleaseTarget: ['Release target',saved],
   saveReleasePolicy: ['Project release policy',saved,'project'],
+  saveAutomationSettings: ['Project automation settings',saved,'project'],
   saveWorkflowSettings: ['Project workflow settings',saved,'project'],
   saveChecklistTemplate: ['Project checklist template',saved,'project'],
   saveIntakeConfig: ['Project intake configuration',saved,'project'],

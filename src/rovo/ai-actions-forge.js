@@ -1,6 +1,7 @@
 import api, { getAppContext, route } from '@forge/api';
 import { kvs, WhereConditions } from '@forge/kvs';
 import { createHash } from 'node:crypto';
+import { canAutomate } from '../config/automation-forge.js';
 import { acquireLease } from '../backend/storage-lease.js';
 import { aiIssueKey, aiDraftId, aiActivityRow, commentDraft, defaultAiPolicy, jiraCommentBody, validateAiPolicy } from './ai-action-core.js';
 
@@ -69,7 +70,8 @@ function issueLink(issue, commentId = '') {
 export async function draftAiComment(payload) {
   try {
     const scope = await issueScope(payload?.issueKey);
-    if ((await aiProjectPolicy(scope.project)).comment !== 'approval') throw Error('AI comment drafting is disabled in this project.');
+    if (!await canAutomate(scope.project, 'aiCommentDrafts') ||
+        (await aiProjectPolicy(scope.project)).comment !== 'approval') throw Error('AI comment drafting is disabled in this project.');
     await requireCommentAccess(scope);
     const text = commentDraft(payload?.comment);
     const day = new Date().toISOString().slice(0,10);
@@ -80,7 +82,8 @@ export async function draftAiComment(payload) {
     try {
       let row = await kvs.get(key);
       if (!row) {
-        if ((await aiProjectPolicy(scope.project)).comment !== 'approval') throw Error('AI drafts are disabled.');
+        if (!await canAutomate(scope.project, 'aiCommentDrafts') ||
+            (await aiProjectPolicy(scope.project)).comment !== 'approval') throw Error('AI drafts are disabled.');
         const count = await kvs.get(quota) ?? 0;
         if (!Number.isSafeInteger(count) || count >= 20) throw Error('Daily AI draft limit reached.');
         const now = new Date().toISOString();

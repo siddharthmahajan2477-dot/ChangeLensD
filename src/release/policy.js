@@ -72,6 +72,19 @@ export function validateReleaseTarget(value, provider = 'bitbucket') {
   return { commit: field(value.commit, sha, 'full commit SHA').toLowerCase(), runId, stepId };
 }
 
+export function bitbucketReportRecovery(policy, target, run, step, status) {
+  if (status !== 404) return null;
+  const buildNumber = run?.build_number;
+  const identified = Number.isSafeInteger(buildNumber) && buildNumber > 0 &&
+    canonicalUuid(run?.uuid) === target.runId && canonicalUuid(run?.repository?.uuid) === policy.repoUuid &&
+    canonicalUuid(step?.uuid) === target.stepId;
+  const link = identified
+    ? 'https://bitbucket.org/' + policy.workspace + '/' + policy.repository + '/pipelines/results/' +
+      buildNumber + '/steps/' + encodeURIComponent('{' + target.stepId + '}')
+    : null;
+  return { message: 'Bitbucket test report returned 404.', link };
+}
+
 export function assessPipeline({ policy, target, branch, run, step, report, now }) {
   const reasons = [];
   let failed = false;
@@ -123,8 +136,25 @@ export function assessPipeline({ policy, target, branch, run, step, report, now 
     buildNumber: Number.isSafeInteger(run?.build_number) && run.build_number > 0 ? run.build_number : null };
 }
 
-export function canApproveRelease({ state, priorApproval, approvers, actor, targetAuthor }) {
-  return state === 'ready' && !priorApproval && Boolean(actor) && actor !== targetAuthor && approvers.includes(actor);
+export function approvalDenial({ actor, targetAuthor, ownership }) {
+  if (actor && ownership?.acknowledged?.includes(actor)) return 'You acknowledged ownership of this change.';
+  if (actor && actor === targetAuthor) return 'You saved the release target for this candidate.';
+  if (ownership?.available === false) return 'Could not verify ownership acknowledgement history. Refresh the review before approving.';
+  if (actor && !ownership?.acknowledged?.length && ownership?.assignee === actor) return 'You are recorded as the owner of this change.';
+  return null;
+}
+
+export function canApproveRelease(review) {
+  const { state, priorApproval, approvers, actor } = review;
+  return state === 'ready' && !priorApproval && Boolean(actor) && approvers.includes(actor) && !approvalDenial(review);
+}
+
+export async function submitSnapshotApproval(review, expectedDigest, writeApproval) {
+  if (review.approvalDenial) return { status: 'denied', reason: review.approvalDenial };
+  if (!review.canApprove || !review.digest || review.digest !== expectedDigest) {
+    return { status: 'denied', reason: 'Readiness or approvals changed. Load a fresh review.' };
+  }
+  return writeApproval();
 }
 import { validatePublicKey } from './signed-evidence.js';
 

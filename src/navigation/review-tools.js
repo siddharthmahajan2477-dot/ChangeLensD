@@ -1,3 +1,4 @@
+import {mountReporterEmail} from './reporter-email-ui.js';
 import {openPublicUrl,publicUrl} from './dom-utils.js';
 import {rehearsals,followupName} from '../release/rehearsals.js';
 import {mountRehearsal} from './rehearsal-ui.js';
@@ -75,8 +76,8 @@ export function mountReviewTool(container,name,{surface,invoke,otherSurface,open
  }else if(kind==='blocker')container.append(node('p','Link a blocker from this feature on a Jira issue. Changes sharing that Jira source appear together.'));
  if(kind)container.append(feedback);
  if(name==='Jira-to-reporter email'){
-   const message=node('textarea'),l=node('label','Customer-visible update for the verified intake sender');l.append(message);
-   const publish=node('button','Send customer email');publish.onclick=async()=>{publish.disabled=true;try{await invoke('publishReporterUpdate',{text:message.value});out.textContent='Postmark accepted the update.';message.value='';}catch(e){out.textContent=e.message;}finally{publish.disabled=false;}};container.append(l,publish,out);return true;
+   mountReporterEmail(container,invoke);
+   return true;
  }
  if(name==='Email replies to existing Jira issues'){
    go.onclick=async()=>{go.disabled=true;try{const state=await invoke('emailThreadStatus');out.textContent=!state.configured?'Outbound correspondence needs administrator setup.':state.linked?'Verified thread linked. Reply to the acknowledgement to add a Jira comment.':'No verified email thread linked to this issue.';}catch(e){out.textContent=e.message;}finally{go.disabled=false;}};
@@ -140,7 +141,7 @@ export function mountReviewTool(container,name,{surface,invoke,otherSurface,open
        table(['Measure','Current','Saved baseline'],[['Blocked checklists',r.blockedCount,r.baseline?.blockedCount],['Checklist coverage',r.checklistCoverage,r.baseline?.checklistCoverage],...Object.entries(r.counts||{}).filter(([,v])=>typeof v==='number').map(([k,v])=>[k,v,r.baseline?.counts?.[k]])]);
        const trends=await invoke('getOperationalTrends');out.append(node('h4','Recorded review trends'),node('p',trends.inspected+' issue histories inspected'+(trends.partial?' · Partial coverage':'')));
        table(['UTC date','Reviews','Blocked','Unknown','Freshness concerns','Request to next review (min)'],trends.days.map(d=>[d.date,d.reviews,d.blocked,d.unknown,d.freshnessConcerns,d.requestToReviewMinutes.join(', ')||'No matched request']));
-       if(!trends.days.length)out.append(node('p','No structured checklist snapshots in this sample.'));
+       if(!trends.days.length)out.append(node('p','No checklist snapshots were returned for this period.'));
      }else if(name.startsWith('Interactive dependency')){
        const r=await invoke('getConsumerReadiness');out.replaceChildren(node('p','Select a linked consumer to inspect its scorecard. Coverage is limited to accessible linked issues.'));
        for(const item of r.rows){

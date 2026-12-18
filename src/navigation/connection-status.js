@@ -46,6 +46,10 @@ export function connectionAction(row) {
 }
 
 export function connectionCheck(operation,payload,result) {
+  if (result?.status === 'connected') {
+    if (operation === 'saveGitHubCredential' || operation === 'saveGitHubAppConnection') return [['GitHub Actions', 'Connected']];
+    if (operation === 'savePactCredential') return [['Pact', 'Connected']];
+  }
   if (operation==='checkReleaseConnection') {
     const connected=result?.status==='connected'?'Connected':result?.reason==='access-denied'?'Access denied':'Check required';
     if (result?.provider==='github') return [['GitHub Actions',connected]];

@@ -171,7 +171,7 @@ export function mountReleaseSetup(anchor, invoke, {embedded = false} = {}) {
   });
 }
 
-export function mountReleaseReadiness(anchor, invoke, router) {
+export function mountReleaseReadiness(anchor, invoke, router, openChecklist) {
   const panel = place(anchor, 'Release Readiness');
   panel.id = 'release-readiness';
   panel.append(node('p', 'Review the saved commit, required CI evidence, Jira checklist and consumer readiness before approving.'));
@@ -229,6 +229,12 @@ export function mountReleaseReadiness(anchor, invoke, router) {
       status.textContent = `Approve commit ${last.target?.commit ?? 'unavailable'} for ${last.environment ?? 'this release environment'}? Select Confirm to record the decision.`;
     })) return;
     const result = await invoke('approveReleaseSnapshot', { digest: last.digest });
+    if (result.status === 'denied') {
+      confirmApproval.reset();
+      approve.hidden = true;
+      status.textContent = result.reason;
+      return;
+    }
     last = null;
     approve.hidden = true;
     print.hidden = true;
@@ -310,7 +316,8 @@ export function mountReleaseReadiness(anchor, invoke, router) {
     print.hidden = false;
     approve.hidden = !view.canApprove;
     issuePassport.hidden = !view.canIssuePassport;
-    status.textContent = `Release status: ${view.status}.`;
+    status.textContent = 'Release status: ' + view.status + '.';
+    if (view.approvalDenial) resultPanel.append(node('p', view.approvalDenial));
     if (view.target) resultPanel.append(node('p', `Commit ${view.target.commit} · Environment ${view.environment} · Owner ${view.owner ?? 'unassigned'}`));
     if (view.policyVersion) resultPanel.append(node('p', `Policy ${view.policyVersion.slice(0, 12)}`));
     for (const reason of view.reasons ?? []) resultPanel.append(node('p', reason));
@@ -330,9 +337,19 @@ export function mountReleaseReadiness(anchor, invoke, router) {
       if (view.ci.pullRequestLink) button(resultPanel, 'Open linked GitHub pull request',
         () => router.open(view.ci.pullRequestLink).catch(() => { status.textContent = 'Could not open the GitHub pull request.'; }));
       for (const reason of view.ci.reasons) resultPanel.append(node('p', reason));
+      if (view.ci.recovery?.link) {
+        button(resultPanel, 'Open required CI step', () => router.open(view.ci.recovery.link).catch(() => {
+          status.textContent = 'Could not open the Bitbucket step. Check access to the repository.';
+        }));
+      } else if (view.canEdit && (view.ci.recovery || view.ci.reasons.some(reason => reason.startsWith('The branch moved.')))) {
+        button(resultPanel, 'Review release target', () => fields.commit.focus());
+      }
     }
     if (view.checks) {
       resultPanel.append(node('h3', 'Required Jira checklist'), node('p', `${view.checks.total} checks · ${view.checks.status}`));
+      if (openChecklist && view.checks.reasons.some(({ code }) => code === 'checklist-target-mismatch')) {
+        button(resultPanel, 'Open saved review checklist', openChecklist);
+      }
       for (const { code, name } of view.checks.reasons) resultPanel.append(node('p', code.replaceAll('-', ' ') + (name ? `: ${name}` : '')));
     }
     if (view.consumers) {

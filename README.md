@@ -61,6 +61,8 @@ npm.cmd run check
 node --test test-intake/*.test.js test-intake/*.test.mjs test/*.test.mjs
 ~~~
 
+Before running Forge commands, set `CHANGE_LENS_FORGE_APP_ID` to the registered app ARI, `CHANGE_LENS_BITBUCKET_CLIENT_ID` to the Bitbucket OAuth consumer key, and `CHANGE_LENS_GMAIL_CLIENT_ID` to the Google OAuth client ID in your shell. Configure the OAuth secrets through Forge.
+
 For an authenticated Forge development environment:
 
 ~~~powershell

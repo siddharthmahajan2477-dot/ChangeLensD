@@ -113,3 +113,28 @@ test('automatic mail does not create a ticket or generate another acknowledgemen
  assert.equal(await receivePostmark(incoming,config,adapters),'accepted');
  assert.equal(writes.length,0);
 });
+
+test('intake uses the configured envelope recipient before creating a Jira issue', async () => {
+  const { adapters, writes } = fixture();
+  const receiver = 'intake@example.com';
+  const withReceiver = { ...config, receiver };
+  const wrongRoute = { ...mail, ToFull: [{ Email: receiver }], OriginalRecipient: 'other@example.com' };
+  assert.equal(await receivePostmark(request, withReceiver, adapters), 'invalid');
+  assert.equal(await receivePostmark({ ...request, body: JSON.stringify(wrongRoute) }, withReceiver, adapters), 'invalid');
+  assert.equal(writes.length, 0);
+  const deliver = { ...request, body: JSON.stringify({ ...mail, OriginalRecipient: 'INTAKE@example.com' }) };
+  assert.equal(await receivePostmark(deliver, withReceiver, adapters), 'accepted');
+  assert.equal(await receivePostmark(deliver, withReceiver, adapters), 'accepted');
+  assert.equal(writes.length, 1);
+});
+
+test('paused email automation leaves deliveries retryable without reserving or creating tickets', async () => {
+  let enabled = false;
+  const { adapters, writes } = fixture({ mayProcessMail: async () => enabled });
+  assert.equal(await receivePostmark(request, config, adapters), 'unavailable');
+  assert.equal(writes.length, 0);
+  enabled = true;
+  assert.equal(await receivePostmark(request, config, adapters), 'accepted');
+  assert.equal(await receivePostmark(request, config, adapters), 'accepted');
+  assert.equal(writes.length, 1);
+});

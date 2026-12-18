@@ -35,3 +35,29 @@ Use authorized source data in operational views. Keep fixtures and examples labe
 The optional Forge LLM release brief has local coverage for ranking, source preservation and fallback. A live model invocation in the upgraded development installation is pending.
 
 The five release rehearsal and follow-up workflows are implemented. A local CI fixture executed the four rehearsal matrices against Git commits. A provider-adapter test covered the CRM owner, verified deployment, update and reply path. Live Bitbucket evidence import, Jira notification delivery and mailbox acceptance remain pending.
+
+
+## Demo polish branch
+
+Build, syntax checks and the full suite passed after each completed task. Task 1 passed 287 tests, Task 2 passed 288, Task 3 passed 289, and Task 5 passed 290. These are local results.
+
+- Task 1 adds a one-click issue entry for the existing incident proof, including stored stage outcomes and expandable binding details. The supported signed incident replay import is Bitbucket-backed.
+- Task 2 adds a browser-only sample workspace with labelled fixtures and one-action removal. It writes to no Jira or Forge storage and contains no signed sample report.
+- Task 3 adds recovery actions to release readiness, incident proof, Cloud review and AI drafts. A Bitbucket report 404 shows a CI step link only when the exact run, repository and step are identified. The deployed destinations and provider links still require live checks.
+- Task 5 presents approved and observed SHA-256 digests together and distinguishes unavailable comparison from mismatch. The new layout and provider coverage still require live Jira acceptance.
+
+No deploy or live verification was performed for these changes. At that checkpoint Tasks 6, 7, 8 and optional Task 4 were pending. Work paused after finding that existing release approval rejects the saved target author but does not independently reject the current Jira assignee when that person is a configured approver.
+
+### Approval gate and remaining demo polish
+
+- **Approval gate.** The server checks saved ownership acknowledgements first, release target authorship second, and the current Jira assignee only if there is no saved acknowledgement. Jira assignment history is used to locate historical acknowledgement records under the existing issue/account keys. Incomplete history, including history beyond the 500-entry lookup limit, leaves approval unavailable with a visible reason. An existing stored approval that fails the current ownership gate is no longer shown as current. Approval reasons are returned by the guarded operation and displayed in release review. The full suite passed 297 tests after this change.
+- **Task 6.** The Rovo and MCP issue action now returns release blockers and source coverage gaps. It uses the current user's Jira access and links directly to Bitbucket CI only where the caller's CI read establishes the source. GitHub installation access alone does not establish an individual's GitHub access, so the action points to the authorized Jira issue and states the gap. The read-only release evaluation does not register a review watch or start Bitbucket consent. Jira comment drafting and confirmation are unchanged. The full suite passed 299 tests.
+- **Task 7.** The Home capability-limits screen renders the seven statements from src/navigation/capability-limits.js. Build, syntax checks and all 300 tests passed, including the GitHub credential and repository-scoped token tests. The Forge manifest parsed locally.
+- **Task 8.** No reliable stored Start evidence review event or same-candidate evidence-pack completion timestamp was found. No metric was emitted. Release approval time and issue views were not used as substitutes.
+- **Optional Task 4.** Skipped. The two-record live-evidence index cannot support catalogue-wide Beta labels. The existing catalogue and labels remain as they were.
+
+No deploy or live Jira verification was performed. Live acceptance remains pending for owner reassignment, assistant source access and the capability-limits screen.
+
+### Final push recheck
+
+The final approval write now rechecks the saved candidate and Jira ownership and shares an issue-scoped storage lease with acknowledgement writes. A regression test exercises a competing acknowledgement and verifies that its historical record is resolved after reassignment. The AI blocker action remains read-only, uses the caller's Jira permissions, and does not register review watches. Local build and syntax checks passed and the full suite passed 301 tests. No push, deploy or live Jira verification was performed.

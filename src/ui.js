@@ -27,7 +27,7 @@ referenceLabel.textContent = 'Cross-channel change ID (optional)';
 const changeId = document.createElement('input');
 changeId.name = 'changeReference';
 changeId.maxLength = 64;
-changeId.placeholder = 'SAMPLE: checkout-api-v2';
+changeId.placeholder = 'Enter a shared change ID';
 referenceLabel.append(changeId);
 form.elements.summary.closest('label').after(referenceLabel);
 let locked = false;

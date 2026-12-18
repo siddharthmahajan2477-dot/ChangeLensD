@@ -1,3 +1,4 @@
+import { mountDemoSample } from './demo-sample.js';
 import { mountConnectionStatus } from './connection-status.js';
 import { categories, featureCount, filterCatalog, panelGroups, searchWords, suggestCatalogQuery } from './catalog.js';
 import { makeWorkspaceOverview } from './overview.js';
@@ -246,13 +247,14 @@ export function mountFeatureWorkspace({ main, surface, otherSurface, getContext,
   const layout = element('div', undefined, 'workspace-layout');
   layout.append(directory, preview);
   dashboard.append(hero, navigator, breadcrumbs, layout);
+  if (surface === 'project') mountDemoSample(document, hero);
   if (crm) dashboard.append(crm.panel);
   const walkthrough = element('details', undefined, 'workspace-all-tools');
-  walkthrough.append(element('summary', 'SAMPLE - Change walkthrough'),
-    element('p', 'Use a Jira test project to walk through an example API change with your own test evidence.'));
+  walkthrough.append(element('summary', 'Review a change'),
+    element('p', 'Use a Jira issue to collect and review evidence for a change.'));
   const steps = element('ol');
   for (const [name, instruction] of [
-    ['Jira Change Reporting', 'Create a TEST issue for a sample API change, with an owner and due date.'],
+    ['Jira Change Reporting', 'Create a Jira issue for the change and set its owner and due date.'],
     ['Team-Reported Test Evidence', 'Run a test in your test environment and record the actual result on the Jira issue.'],
     ['Consumer Readiness', 'Identify affected consumers and record the evidence you have for them.'],
     ['Release Readiness Dashboard', 'Review the target, checklist and dependencies. Ask a configured approver to review the same snapshot.']
@@ -651,6 +653,10 @@ export function mountFeatureWorkspace({ main, surface, otherSurface, getContext,
     if (featureCatalog.has(name)) return openFeature(featureCatalog.get(name), null, true);
     if (mapFeatures.has(name)) diagramView.openByName(name);
   };
+  if (invoke && surface === 'issue') {
+    main.addEventListener('changelens:open-checklist', () => openHomeFeature('Saved Review Checklists'));
+    hero.append(action('Acceptance criteria and proof', () => openHomeFeature('Replay a resolved incident'), 'workspace-secondary'));
+  }
   if (invoke) workHome = mountWorkHome({
     hero, surface, invoke,
     openFeature: openHomeFeature,

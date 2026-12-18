@@ -19,10 +19,10 @@ export async function invalidateReview(event){
  const reverse=String(9999999999999-(Number.isFinite(at)?at:0)).padStart(13,'0');
  await kvs.set('cl-review-event:'+key+':'+reverse+':'+digest,digest);
 }
-export async function evidenceGenerations(keys){
+export async function evidenceGenerations(keys, { subscribe = true } = {}){
  const changes=[];
  for(const key of [...new Set(keys)].sort()){
-   if(!await kvs.get('cl-review-watch:'+key))await kvs.set('cl-review-watch:'+key,true);
+   if(subscribe && !await kvs.get('cl-review-watch:'+key))await kvs.set('cl-review-watch:'+key,true);
    const page=await kvs.query().where('key',WhereConditions.beginsWith('cl-review-event:'+key+':')).limit(1).getMany();
    const token=page.results[0]?.value??await kvs.get('cl-review-generation:'+key);if(token)changes.push([key,token]);
  }

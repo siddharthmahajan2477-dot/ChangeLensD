@@ -22,7 +22,7 @@ export async function saveCloudHealth({context,payload}) {
     return {ok:true,message:'Health endpoint removed.'};
   }
   const target=healthEndpoint(endpoint);
-  if (!target) return {ok:false,message:'Enter a public HTTPS health URL such as https://app.example.com/health.'};
+  if (!target) return {ok:false,message:'Enter the public HTTPS URL for your workload health endpoint.'};
   await kvs.set(key(project,environment),{url:target.url,connectionVersion:connection.checkedAt});
   return {ok:true,message:'Health endpoint saved. Run the check from the Jira issue after deployment.'};
 }

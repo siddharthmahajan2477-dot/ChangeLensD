@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { approvedRunning, cloudDiagnostic, cloudHealthResult, healthEndpoint, rollbackTimeline } from '../src/release/cloud-verification.js';
+import { approvedRunning, passportComparison, cloudDiagnostic, cloudHealthResult, healthEndpoint, rollbackTimeline } from '../src/release/cloud-verification.js';
 import { appServiceTarget, inspectAppService, inspectFirebaseHosting, inspectLambdaAlias, lambdaAliasTarget } from '../src/release/cloud-targets.js';
 
 test('health checks use public HTTPS paths and classify the actual HTTP result',()=>{
@@ -50,4 +50,15 @@ test('Azure uses an active App Service record only when the collection is comple
   const value=[{id:target+'/deployments/abc',properties:{active:true}}];
   assert.equal((await inspectAppService(async(path,version)=>{assert.equal(path,target+'/deployments');assert.equal(version,'2025-03-01');return {value};},target)).deploymentId,'abc');
   assert.equal((await inspectAppService(async()=>({value,nextLink:'more'}),target)).deploymentId,undefined);
+});
+
+test('Passport display never uses a provider deployment ID or commit as a digest', () => {
+  const digest = 'sha256:' + 'a'.repeat(64);
+  const approved = { artifact:digest, at:'2026-01-01T12:00:00Z' };
+  assert.deepEqual(passportComparison(approved, { status:'observed', deploymentId:'deployment', commit:'commit' }), {
+    approval:approved.at, approved:digest, observed:'Unavailable', status:'Comparison unavailable',
+    reason:'The provider did not return an immutable running artifact digest.'
+  });
+  assert.equal(passportComparison(approved, {status:'match',rows:[{artifact:digest}]}).status, 'Match');
+  assert.equal(passportComparison(approved, {status:'mismatch',rows:[{artifact:'sha256:'+'b'.repeat(64)}]}).status, 'Mismatch');
 });

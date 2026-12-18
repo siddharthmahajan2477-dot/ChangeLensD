@@ -16,11 +16,13 @@ function authorized(headers, secret) {
   return Boolean(match && timingSafeEqual(digest(match[1]), digest(expected)));
 }
 
-function normalize(body, senders, codes) {
+function normalize(body, senders, codes, receiver) {
   if (typeof body !== 'string' || Buffer.byteLength(body) > 512 * 1024) return null;
   let mail;
   try { mail = JSON.parse(body); } catch { return null; }
   const sender = typeof mail?.FromFull?.Email === 'string' ? mail.FromFull.Email.trim().toLowerCase() : '';
+  const originalRecipient = typeof mail?.OriginalRecipient === 'string' ? mail.OriginalRecipient.trim().toLowerCase() : '';
+  if (receiver && receiver !== originalRecipient) return null;
   const messageId = mail?.MessageID;
   if (!senders.includes(sender) || typeof messageId !== 'string' ||
       !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(messageId)) return null;
@@ -73,9 +75,9 @@ export function attachmentMultipart(attachments) {
     body: Buffer.concat([...chunks, Buffer.from(`--${boundary}--\r\n`)]) };
 }
 
-function jiraIssue(mail, projectId, issueTypeId, marker) {
+export function jiraIssue(mail, projectId, issueTypeId, marker, source = 'email intake') {
   const lines = [
-    'Received via ChangeLens email intake. Sender address as reported by the mail provider: ' + mail.sender,
+    `Received via ChangeLens ${source}. Sender as reported by the mail provider: ${mail.sender}`,
     ...(mail.codeChecked ? ['The configured sender intake code was validated.'] : []),
     ...(mail.mailboxVerified ? ['The configured mail gateway attested to the sender identity for this delivery.'] : []),
     '',
@@ -101,7 +103,7 @@ function jiraIssue(mail, projectId, issueTypeId, marker) {
   };
 }
 
-export async function receivePostmark(request, config, { reserve, read, create, findCreated, save, report, upload, indexIssue, findExistingChange, receiveReply, startCorrespondence }) {
+export async function receivePostmark(request, config, { reserve, read, create, findCreated, save, report, upload, indexIssue, findExistingChange, receiveReply, startCorrespondence, mayProcessMail }) {
   const { secret, projectId, issueTypeId, allowedSenders } = config;
   const senders = (allowedSenders ?? '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean);
   if (!/^[A-Za-z0-9_-]{32,128}$/.test(secret ?? '') || !id.test(projectId ?? '') ||
@@ -114,7 +116,7 @@ export async function receivePostmark(request, config, { reserve, read, create, 
     if (!codes || typeof codes !== 'object' || Array.isArray(codes) ||
         senders.some(sender => !Object.hasOwn(codes, sender) || !/^[a-f0-9]{64}$/.test(codes[sender]))) return 'unavailable';
   }
-  const mail = normalize(request.body, senders, codes);
+  const mail = normalize(request.body, senders, codes, config.receiver);
   if (!mail) return 'invalid';
   if (config.mailboxGatewaySecret) {
     if (!verifyMailboxProof(request, { secret: config.mailboxGatewaySecret, sender: mail.sender, messageId: mail.messageId })) return 'invalid';
@@ -122,6 +124,10 @@ export async function receivePostmark(request, config, { reserve, read, create, 
   }
   const marker = 'cl-email-' + digest(mail.messageId).toString('hex');
   if(mail.automated)return 'accepted';
+  if (mayProcessMail) {
+    try { if (!await mayProcessMail()) return 'unavailable'; }
+    catch { return 'unavailable'; }
+  }
   if(mail.mailboxHash.startsWith('cl-')){
     try{return receiveReply?await receiveReply(mail):'invalid';}catch{return 'unavailable';}
   }

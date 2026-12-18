@@ -31,17 +31,17 @@ const fields = Object.fromEntries(Object.entries({
  saveReview:['kind','checks','target','baseCommentId','decision','reason'],addEvidenceReport:['test','status','reference','notes','revision','environment'],
  saveReleaseTarget:['commit','runId','stepId','buildAttestation','artifact','pullRequest'],
  saveReleasePolicy:['provider','githubRepoId','githubJobName','workspace','repository','repoUuid','branch','environment','selector','stepName','configSource','minTests','maxAgeHours','requireConsumerReview','passportEnabled','buildKey','deploymentKey','rolloutKey','pactMode','pactEnvironment'],
- saveWorkflowSettings:['rules','approvers'],saveChecklistTemplate:['checks'],saveIntakeConfig:['enabled','scope','issueTypeIds'],
+ getAutomationSettings:[],saveAutomationSettings:['mode','custom'],saveWorkflowSettings:['rules','approvers'],saveChecklistTemplate:['checks'],saveIntakeConfig:['enabled','scope','issueTypeIds'],
  setSelfReminderPreferences:['enabled','timeZone','windowDays','escalationRecipient'],retryRateLimitedReminder:['id'],
  requestReviewEvidence:['checks','context'],getBitbucketContext:['kind','workspace','repository','number','commit'],
  issueReleasePassport:['digest'],lookupReportedIssue:['issueKey'],getConfluencePage:['pageId'],
  getGraphPullRequests:[],acknowledgeOwnership:[],getOwnerAcknowledgement:[],getIntakeReceipt:[],getIntakeConfig:[],
- getReminderHistory:[],getSelfReminderPreferences:[],getReleasePolicy:[],checkReleaseConnection:[],
+ getReminderHistory:[],getSelfReminderPreferences:[],getReleasePolicy:[],checkReleaseConnection:['provider'],saveGitHubCredential:['token'],saveGitHubAppConnection:['appId','installationId','privateKey'],savePactCredential:['origin','provider','token'],
  getAiPolicy:[],saveAiConnectionPolicy:['read','comment'],getAiIssueActivity:['issueKey'],approveAiComment:['issueKey','draftId'],
  saveAppSailRunBinding:['environment','publicKey'],getCloudConnections:[],manageCloudConnection:['action','provider','environment','config','expectedVersion'],
  saveCloudHealth:['environment','endpoint'],getCloudReview:['issueKey','environment','live','health'],
  requestCloudRollback:['issueKey','environment','receipt'],approveCloudRollback:['issueKey','environment','requestId'],cancelCloudRollback:['issueKey','environment','requestId'],recordCloudReview:['issueKey','environment','receipt','digest','revision'],
- getReleaseReadiness:[],getReleaseOutcomes:[],explainRelease:[],getIssueDuplicateReview:[],getEmailRecovery:[],
+ getReleaseReadiness:[],getReleaseOutcomes:[],getArgoConnectionSetup:[],explainRelease:[],getIssueDuplicateReview:[],getEmailRecovery:[],listGmailMessages:[],createIssueFromGmail:['messageId','issueTypeId'],getEmailIntakeSetup:[],saveEmailIntakeSetup:['issueTypeId','allowedSenders','receiver'],
  getOperationalTrends:[],emailThreadStatus:[],exportReleaseApprovals:[],
  getDiagramActivity:['issueKey'],saveDiagramSticky:['target','content','issueKey'],
  getSubtaskFields:['issueType'],getFields:['issueType'],searchAssignees:['query'],
@@ -54,11 +54,11 @@ const fields = Object.fromEntries(Object.entries({
  getEvidenceReports:[],getRemoteLinks:[],getSubtaskTypes:[],getChecklistTemplate:[],getWorkflowSettings:[],
  getActionTracking:[],getIssueContext:[],getEvidenceAttachments:[],getConsumerReadiness:[],
  askChangeLens:['feature','question','issueKey'],approveReleaseSnapshot:['digest'],getServiceSources:['key'],
- publishReporterUpdate:['text'],getProjectReport:['timeZone','saveBaseline'],rehearsal:['feature','action','accountId','eventId','text','token'],
+ previewReporterUpdate:['text','includeStatus','includeReport','includeEvidence','pdf'],publishReporterUpdate:['text','includeStatus','includeReport','includeEvidence','pdf','digest'],getProjectReport:['timeZone','saveBaseline'],rehearsal:['feature','action','accountId','eventId','text','token'],
  exceptionSettings:['enabled'],saveReviewLink:['kind','url','summary','owner','pageId','id','outcome'],listReviewLinks:['kind'],
  saveTeamAction:['kind','key','text','id'],teamActionView:['kind'],getProjectActivity:['timeZone','range']
 }).map(([name,keys])=>[name,new Set(keys)]));
-const adminOperations = new Set(['saveWorkflowSettings','saveChecklistTemplate','saveReleasePolicy','saveIntakeConfig','saveAiConnectionPolicy','manageCloudConnection','saveAppSailRunBinding','saveCloudHealth']);
+const adminOperations = new Set(['saveGitHubAppConnection','saveAutomationSettings','getArgoConnectionSetup','savePactCredential','saveGitHubCredential','getEmailIntakeSetup','saveEmailIntakeSetup','saveWorkflowSettings','saveChecklistTemplate','saveReleasePolicy','saveIntakeConfig','saveAiConnectionPolicy','manageCloudConnection','saveAppSailRunBinding','saveCloudHealth']);
 async function access(context,name,data){
  const project=context?.extension?.project?.id,issue=context?.extension?.issue?.id;
  if(!context?.accountId||!project)invalid();

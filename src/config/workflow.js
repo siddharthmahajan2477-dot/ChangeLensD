@@ -1,3 +1,5 @@
+import { automationEnabled } from './automation-mode.js';
+
 const account = /^[A-Za-z0-9:_-]{1,128}$/;
 const jiraId = /^\d{1,20}$/;
 export const serviceKey = value => value.trim().toLowerCase();
@@ -30,9 +32,12 @@ export function validateWorkflow(input) {
   return { rules, approvers: [...new Set(input.approvers)] };
 }
 
-export function applyWorkflow(change, workflow) {
+export function applyWorkflow(change, workflow, automation) {
   const rule = workflow.rules.find(entry => serviceKey(entry.service) === serviceKey(change.service));
-  return { change: { ...change, assignee: change.assignee || rule?.owner || '' }, rule };
+  const assign = !automation || automationEnabled(automation, 'assignOwners');
+  const createTasks = !automation || automationEnabled(automation, 'createSubtasks');
+  return { change: { ...change, assignee: change.assignee || (assign ? rule?.owner : '') || '' },
+    rule: createTasks ? rule : undefined };
 }
 
 export function mayRecordDecision(decision, accountId, workflow) {

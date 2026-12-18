@@ -1,3 +1,4 @@
+import { passportComparison } from '../release/cloud-verification.js';
 import { cloudReviewAction } from './home-next-action.js';
 import { mountCloudConnections } from './cloud-connections-ui.js';
 import { reportButtons } from './report-download.js';
@@ -13,7 +14,7 @@ function element(tag, text) {
 
 const pdfStyle=reportPresentation('cloud',{pdfOnly:true});
 
-export function mountCloudReview(host, invoke, { issueKey, active, cloudSetup }) {
+export function mountCloudReview(host, invoke, { issueKey, active, cloudSetup, openReleaseReview }) {
   const status = element('p');
   const recoveryAction=element('button');
   recoveryAction.type='button';
@@ -129,6 +130,9 @@ export function mountCloudReview(host, invoke, { issueKey, active, cloudSetup })
       health?.state==='configured'?'Ready to check':health?.state==='unconfigured'?'Setup needed':'Unavailable';
     const healthDetail=[healthLabel,health?.httpStatus ? 'HTTP '+health.httpStatus : null,health?.checkedAt].filter(Boolean).join(' · ');
     const comparisonDetail=comparison?.status??'Unavailable';
+    if (comparisonDetail === 'No approved artifact' && openReleaseReview) {
+      offerFix('Open release review', openReleaseReview);
+    }
     const recoveryEvidence = data.recovery;
     const rollbackRequest = data.rollback?.request;
     const recoveryDetail = [
@@ -139,9 +143,20 @@ export function mountCloudReview(host, invoke, { issueKey, active, cloudSetup })
     ].filter(Boolean).join(' · ') || 'Recovery evidence unavailable';
     const evidenceSummary=element('dl');
     evidenceSummary.className='cl-home-snapshot';
-    evidenceSummary.append(element('dt','Approved artifact'),element('dd',data.approved ? [data.approved.artifact, data.approved.at].filter(Boolean).join(' · ') : 'No approved artifact'),
-      element('dt','Running artifacts'),element('dd',[comparison?.observed?.join(', ') || liveDeployment || data.live?.resourceId, data.live?.checkedAt].filter(Boolean).join(' · ') || 'No running artifact observed'),
-      element('dt','Comparison'),element('dd',comparisonDetail),element('dt','App health'),element('dd',healthDetail), element('dt','Recovery'), element('dd',recoveryDetail));
+    evidenceSummary.append(element('dt','App health'),element('dd',healthDetail), element('dt','Recovery'), element('dd',recoveryDetail));
+    const passport = passportComparison(data.approved, data.live, comparison);
+    const comparisonGrid = element('dl');
+    comparisonGrid.className = 'cl-passport-comparison';
+    for (const [label, value] of [
+      ['Approval recorded at', passport.approval], ['Approved SHA-256 digest', passport.approved],
+      ['Observed SHA-256 digests', passport.observed]
+    ]) {
+      const item = element('div');
+      item.append(element('dt', label), element('dd', value));
+      comparisonGrid.append(item);
+    }
+    verificationPanel.append(element('h3', 'Release verification'), comparisonGrid, element('strong', passport.status));
+    if (passport.reason) verificationPanel.append(element('p', passport.reason));
     const healthAction=element('button',health?.state==='unconfigured'?'Configure health check':'Check app health');
     healthAction.type='button';
     healthAction.disabled=!data.environment;
@@ -152,7 +167,7 @@ export function mountCloudReview(host, invoke, { issueKey, active, cloudSetup })
       recovery.open = true;
       recovery.querySelector('summary').focus();
     };
-    verificationPanel.append(element('h3','Release verification'),evidenceSummary,healthAction,recoveryDetails);
+    verificationPanel.append(evidenceSummary,healthAction,recoveryDetails);
     if(data.live?.diagnostic) verificationPanel.append(element('p',data.live.diagnostic.message));
     const formatRecovery = row => row ? [row.at,row.provider,row.resource,row.recoveryPoint].join(' · ') : 'Unavailable';
     snapshot = {
@@ -273,9 +288,13 @@ export function mountCloudReview(host, invoke, { issueKey, active, cloudSetup })
       for(const event of request.timeline??[]) timeline.append(element('li',[event.stage,event.at,event.by].filter(Boolean).join(' · ')));
       rollbackBody.append(element('h4','Rollback timeline'),timeline);
     }
-    if (request?.runUrl) {
-      const link = element('a','Open rollback workflow');
-      link.href=request.runUrl;
+    const workflowLink = request?.runUrl || (request?.status === 'dispatch-unconfirmed' ? request.workflowUrl : null);
+    if (request?.status === 'dispatch-unconfirmed') {
+      rollbackBody.append(element('p', 'CI did not confirm dispatch. Look for request ' + request.id + ' before retrying.'));
+    }
+    if (workflowLink) {
+      const link = element('a', request.runUrl ? 'Open rollback run' : 'Check configured rollback workflow');
+      link.href=workflowLink;
       link.target='_blank';
       link.rel='noopener noreferrer';
       rollbackBody.append(link);

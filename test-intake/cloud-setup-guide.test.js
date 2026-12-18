@@ -11,8 +11,8 @@ test('search matches provider aliases and distinguishes native instances from Ku
 });
 
 test('fields explain where to find identifiers and distinguish read credentials from public endpoints',()=>{
-  assert.match(cloudFieldHelp('endpoint','API endpoint',false),/https:\/\/cluster.example.com/);
-  assert.match(cloudFieldHelp('server','Server UUID',false),/123e4567/);
+  assert.match(cloudFieldHelp('endpoint','API endpoint',false),/API server or Nova Compute endpoint/);
+  assert.match(cloudFieldHelp('server','Server UUID',false),/UUID from the resource details/);
   assert.match(cloudFieldHelp('privateKey','Signing key',true),/BEGIN and END/);
   assert.match(cloudFieldHelp('token','API token',true),/read-only/);
 });

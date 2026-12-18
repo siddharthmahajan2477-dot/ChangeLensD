@@ -5,12 +5,12 @@ import {reviewUpdate,notifyReviewedChanges,reviewProjectUpdates,notifyProjectIss
 import { answerFeature } from './navigation/feature-answer.js';
 import { chat } from '@forge/llm';
 import { releaseBrief } from './release/brief.js';
-import api, { getAppContext, route } from '@forge/api';
+import api, { route } from '@forge/api';
 import { guardedOperations } from './backend/request-context.js';
 import { makeResolver } from '@forge/resolver';
 import { jiraCrm } from './crm/forge.js';
 import { saveReviewLink, listReviewLinks } from './confluence/review-links.js';
-import { emailThreadStatus, publishReporterUpdate } from './mail-intake/correspondence.js';
+import { emailThreadStatus, previewReporterUpdate, publishReporterUpdate } from './mail-intake/correspondence.js';
 import {operationalTrends} from './dashboard/operational-trends.js';
 import {exceptionSettings} from './reminders/exception-followup.js';
 import {saveTeamAction,teamActionView} from './evidence/team-workflows.js';
@@ -24,7 +24,9 @@ import { recentIssuesRequest, normalizeIssues } from './dashboard/recent.js';
 import { activityWindow, projectActivity } from './dashboard/activity.js';
 import { summarizeProjectWork, consumerCandidates } from './dashboard/project-report.js';
 import { createPrivateNote, openPrivateNote, revokePrivateNote, getPrivateNoteHistory } from './actions/private-notes.js';
-import { getEmailRecovery } from './mail-intake/postmark-forge.js';
+import { listGmailMessages, createIssueFromGmail } from './mail-intake/gmail-forge.js';
+import { savePactCredential } from './release/pact-forge.js';
+import { emailConfigured, getEmailRecovery, getEmailIntakeSetup, saveEmailIntakeSetup } from './mail-intake/postmark-forge.js';
 import { validateEvidence, commentBody, evidenceRequestBody, recentReports } from './evidence/reports.js';
 import { operationalReview, recentOperationalReviews } from './evidence/operational-review.js';
 import { validateChecklist, validateDecision, decisionComment } from './evidence/readiness.js';
@@ -41,10 +43,10 @@ import { saveConfluenceProposal, getConfluenceProposal, approveConfluenceProposa
 import { getGraphPullRequests } from './graph/forge.js';
 import { getBitbucketContext } from './bitbucket/forge.js';
 import {
-  getReleasePolicy, saveReleasePolicy, checkReleaseConnection, saveReleaseTarget, hasReleasePolicy,
+  getReleasePolicy, saveReleasePolicy, checkReleaseConnection, saveGitHubCredential, saveGitHubAppConnection, saveReleaseTarget, hasReleasePolicy,
   getReleaseReadiness, approveReleaseSnapshot, exportReleaseApprovals, issueReleasePassport
 } from './release/forge.js';
-import { getReleaseOutcomes } from './release/outcomes-forge.js';
+import { getArgoConnectionSetup, getReleaseOutcomes } from './release/outcomes-forge.js';
 import { readCloudReview, recordCloudReview } from './release/cloud-review-forge.js';
 import { saveAppSailRunBinding } from './release/zoho-deployment-forge.js';
 import { saveCloudHealth } from './release/cloud-health-forge.js';
@@ -54,7 +56,9 @@ import { getAiPolicy, saveAiConnectionPolicy, getAiIssueActivity, approveAiComme
 import { saveIntakeConfig, getIntakeConfig, getIntakeReceipt } from './mail-intake/forge.js';
 import { lookupReportedIssue } from './intake/existing-issue-forge.js';
 import { readActionTracking } from './actions/tracking.js';
+import { getAutomationSettings, projectAutomation, saveAutomationSettings } from './config/automation-forge.js';
 import { validateWorkflow, applyWorkflow, mayRecordDecision, runConfiguredTasks } from './config/workflow.js';
+import { loadWorkflow } from './config/workflow-forge.js';
 import { getOwnerAcknowledgement, acknowledgeOwnership } from './actions/acknowledgement.js';
 import { stateComment } from './evidence/checklist-state.js';
 import { getSelfReminderPreferences, setSelfReminderPreferences, getReminderHistory, retryRateLimitedReminder } from './reminders/forge.mjs';
@@ -84,12 +88,6 @@ async function baselineKey(context) {
   await jiraGet(route`/rest/api/3/project/${project.id}`, 'Could not verify Jira project access');
   const hash = createHash('sha256').update(JSON.stringify([project.id, context.accountId])).digest('hex');
   return `cl-project-baseline:${hash}`;
-}
-async function loadWorkflow(projectId) {
-  const response = await api.asUser().requestJira(route`/rest/api/3/project/${projectId}/properties/changelens-workflow-v1`, { headers: { Accept: 'application/json' } });
-  if (response.status === 404) return { rules: [], approvers: [] };
-  if (!response.ok) throw new Error('Could not read project workflow settings.');
-  return validateWorkflow((await response.json()).value);
 }
 async function jiraGet(path, message) {
   const response = await api.asUser().requestJira(path, { headers: { Accept: 'application/json' } });
@@ -192,7 +190,7 @@ const operations = {
   getTaskRelease: async request => readTaskEvidence(await scopedIssueRequest(request),operations,
     async context => kvs.get(await baselineKey(context))),
   getLinkedWarnings,
-  verifyConnectionIssue,
+  verifyConnectionIssue, savePactCredential, getArgoConnectionSetup,
   getChangeSummaryCriteria: request => todayCriteria(request, loadChecklist),
   getTodayCriteria: async request => {
     const data=await readVerdicts(request);
@@ -229,9 +227,7 @@ const operations = {
       catch { /* Authorization status may be unavailable. */ }
     }
     return {oauthEnabled, bitbucketAuthorized, policy: Boolean(policy), github:policy?.provider === 'github', bitbucket:policy?.provider === 'bitbucket', pact: Boolean(policy?.pactMode && policy.pactMode !== 'off'),
-      rollout: Boolean(policy?.rolloutKey), mail: Boolean(process.env.CL_EMAIL_ISSUE_TYPE_ID && process.env.CL_EMAIL_ALLOWED_SENDERS && process.env.CL_POSTMARK_WEBHOOK_SECRET &&
-        String(req.context.extension.project.id) === process.env.CL_EMAIL_PROJECT_ID &&
-        getAppContext().installationAri.installationId === process.env.CL_EMAIL_INSTALLATION_ID),
+      rollout: Boolean(policy?.rolloutKey), mail: await emailConfigured(String(req.context.extension.project.id)),
       llm: process.env.CL_LLM_ENABLED === 'true'};
   },
 
@@ -241,7 +237,7 @@ const operations = {
     return answerFeature({...scoped,payload:request.payload}, operations, chat, process.env.CL_LLM_ENABLED === 'true');
   },
   jiraCrm,
-  getReleasePolicy, saveReleasePolicy, checkReleaseConnection,
+  getReleasePolicy, saveReleasePolicy, checkReleaseConnection, saveGitHubCredential, saveGitHubAppConnection,
   saveReleaseTarget: request => saveReleaseTarget(request, loadWorkflow),
   explainRelease: async request => {
     const release = await getReleaseReadiness(request, loadWorkflow, loadChecklist);
@@ -264,7 +260,7 @@ const operations = {
   cancelCloudRollback: async request => changeCloudRollback({ ...await scopedIssueRequest(request), payload:request.payload },'cancel',loadWorkflow),
   getIssueDuplicateReview,
   createPrivateNote, openPrivateNote, revokePrivateNote, getPrivateNoteHistory,
-  getEmailRecovery,
+  getEmailRecovery, getEmailIntakeSetup, saveEmailIntakeSetup, listGmailMessages, createIssueFromGmail,
   getReminderHistory, retryRateLimitedReminder,
   escalateOverdueIssue: async ({ context, payload }) => {
     const project = projectFrom(context);
@@ -365,6 +361,7 @@ const operations = {
     }));
     return { rows, observed: candidates.length, canReview: workflow.approvers.includes(context.accountId) };
   },
+  getAutomationSettings, saveAutomationSettings,
   getWorkflowSettings: ({ context }) => loadWorkflow(projectFrom(context).id),
   saveWorkflowSettings: async ({ context, payload }) => {
     const project = projectFrom(context);
@@ -447,7 +444,7 @@ const operations = {
   saveIntakeConfig, getIntakeConfig, getIntakeReceipt,
   lookupReportedIssue,
   saveReviewLink, listReviewLinks,
-  emailThreadStatus, publishReporterUpdate,
+  emailThreadStatus, previewReporterUpdate, publishReporterUpdate,
   getOperationalTrends: async({context})=>{
     const project=projectFrom(context);
     const response=await api.asUser().requestJira(route`/rest/api/3/search/jql`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...recentIssuesRequest(project.id),fields:['summary'],maxResults:12})});
@@ -699,7 +696,8 @@ const operations = {
   submitChange: async ({ payload, context }) => {
     const project = projectFrom(context);
     const original = validateChange(payload);
-    const { change, rule } = applyWorkflow(original, await loadWorkflow(project.id));
+    const [workflow, automation] = await Promise.all([loadWorkflow(project.id), projectAutomation(project.id)]);
+    const { change, rule } = applyWorkflow(original, workflow, automation);
     const types = await issueTypes(project.id);
     if (!types.some((type) => type.id === change.issueType)) throw new Error('Choose an available issue type in this project.');
     if (rule?.tasks.length) {

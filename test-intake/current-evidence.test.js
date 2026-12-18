@@ -11,7 +11,7 @@ test('bound result only verifies with the current CI signer, run and checklist',
   const row = {
     protocol:'incident-assertion-v1', repoUuid:'repo', suite, signer:'new',
     binding:{snapshotId:'123',checkId:'1',runId:'run'},
-    steps:[{}, {}, {commits:['candidate']}],
+    steps:[{result:'fail'}, {result:'pass'}, {result:'pass',commits:['candidate']}],
     result:'Candidate passed regression check'
   };
   const verdict = (record, partial = false) => criterionReceipt(check, checklist, release, {rows:[record],partial}).verdict;
@@ -20,6 +20,12 @@ test('bound result only verifies with the current CI signer, run and checklist',
   assert.equal(verdict({...row, signer:undefined}), 'Result not received');
   assert.equal(verdict({...row, binding:{...row.binding,runId:'other'}}), 'Result not received');
   assert.equal(verdict(row, true), 'Inconclusive');
+  const view = (record, partial = false) =>
+    criterionReceipt(check, checklist, release, {rows:[record],partial}, {includeProof:true});
+  assert.deepEqual(view(row).proof, {steps:row.steps,binding:row.binding,suite});
+  assert.equal(view(row, true).proof, undefined);
+  assert.equal(view({...row, signer:'old'}).proof, undefined);
+  assert.equal(criterionReceipt(check, checklist, release, {rows:[row]}).proof, undefined);
 });
 
 test('deployment tick requires the exact approved snapshot and pipeline run', async () => {

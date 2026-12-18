@@ -1,3 +1,4 @@
+import {canAutomate} from '../config/automation-forge.js';
 import {editSnapshot} from '../backend/edit-catalog.js';
 import api, { route } from '@forge/api';
 import { kvs, WhereConditions } from '@forge/kvs';
@@ -87,6 +88,11 @@ const adapters={
       await kvs.set(key, { status: 'cancelled' });
       return;
     }
+    // The notification has not started, so pausing should not consume this attempt.
+    if (!await canAutomate(projectId, 'reminders').catch(() => false)) {
+      await kvs.delete(key);
+      return;
+    }
     const response = await client.requestJira(route`/rest/api/3/issue/${plan.issueKey}/notify`, {
       method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -161,9 +167,16 @@ export async function runSelfReminders() {
   let page;
   try { page=await query.getMany(); }
   catch { await kvs.delete('cl-reminder-scan-cursor'); throw new Error('Reminder subscription scan failed; cursor reset for next run.'); }
+  const permissions = new Map();
   let processed=0, queued=0, unknown=0, partial=0;
   for (const entry of page.results ?? []) {
-    const result=await processSubscription(entry.value,adapters,new Date());
+    const projectId = String(entry.value?.projectId ?? '');
+    if (!permissions.has(projectId)) await canAutomate(projectId, 'reminders')
+      .then(allowed => permissions.set(projectId, allowed)).catch(() => permissions.set(projectId, false));
+    if (!permissions.get(projectId)) continue;
+    const scheduledAdapters = { ...adapters, getSubscription: async subscription =>
+      await canAutomate(subscription.projectId, 'reminders') ? adapters.getSubscription(subscription) : null };
+    const result=await processSubscription(entry.value,scheduledAdapters,new Date());
     processed++; queued+=result.queued ?? 0; unknown+=result.unknown ?? (result.status==='unavailable'?1:0); if(result.partial) partial++;
   }
   if(page.nextCursor) await kvs.set('cl-reminder-scan-cursor',{value:page.nextCursor}); else await kvs.delete('cl-reminder-scan-cursor');

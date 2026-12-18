@@ -2,7 +2,7 @@ import { journal, requestDigest } from '../backend/review-journal.js';
 import { acquireLease } from '../backend/storage-lease.js';
 import { persistDeploymentOutcome } from './deployment-store.js';
 import { createHash } from 'node:crypto';
-import api, { getAppContext, route } from '@forge/api';
+import api, { getAppContext, route, webTrigger } from '@forge/api';
 import { kvs, WhereConditions } from '@forge/kvs';
 import { approvalPrefix, readPolicy } from './forge.js';
 import { checkDeploymentPassport, sameSubject, validateOutcome, verifyEvidence } from './signed-evidence.js';
@@ -33,6 +33,24 @@ async function persistOnce(key, value) {
     if (!recorded) throw error;
     return hash(recorded) === hash(value);
   }
+}
+
+export async function getArgoConnectionSetup({ context }) {
+  const projectId = String(context.extension.project.id);
+  const env = process.env;
+  if (projectId !== env.CL_PASSPORT_PROJECT_ID || env.CL_PASSPORT_INSTALLATION_ID !== installation() ||
+      !env.CL_PASSPORT_PUBLIC_KEY) {
+    return { message: 'The signed outcome receiver is not enabled for this project and installation.' };
+  }
+  const policy = await readPolicy(projectId);
+  if (!policy?.passportEnabled || !policy.rolloutKey ||
+      [policy.buildKey, policy.deploymentKey, policy.rolloutKey].includes(env.CL_PASSPORT_PUBLIC_KEY)) {
+    return { message: 'Save the Release Passport policy and a separate rollout signing public key first.' };
+  }
+  return {
+    url: await webTrigger.getUrl('cl-release-outcome'),
+    message: 'The signed outcome receiver is configured. Verify it by checking the Jira issue after sending a signed rollout receipt.'
+  };
 }
 
 export async function receiveReleaseOutcome(request) {

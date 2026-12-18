@@ -36,7 +36,7 @@ export function mountAiConnections(host,invoke,{issueKey,hasIssue,active,chooseI
     fix.hidden=false;
   };
   const testPrompt=node('p');
-  function showPrompt(key) { testPrompt.textContent='Test prompt · Read the ChangeLens issue context for '+(key||'your Jira issue key')+'.'; }
+  function showPrompt(key) { testPrompt.textContent='Test prompt · What still blocks this release? Jira issue '+(key||'your Jira issue key')+'.'; }
   showPrompt(issueKey);
   status.setAttribute('role','status');
   const setup=node('div');
@@ -136,7 +136,14 @@ export function mountAiConnections(host,invoke,{issueKey,hasIssue,active,chooseI
           link.rel='noopener noreferrer';
           content.append(link);
         } else content.append(node('p',entry.status==='posting unconfirmed'?'Check the Jira comments before attempting another write.':'No verified Jira comment link.'));
-        results.append(section(heading,content));
+        const record = section(heading, content);
+        if (entry.draft && entry.status === 'awaiting approval') {
+          results.append(node('p', 'A Jira comment draft is awaiting your review.'), button('Review draft', () => {
+            record.open = true;
+            record.querySelector('summary').focus();
+          }));
+        }
+        results.append(record);
       }
     } catch { if(active())results.textContent='Could not load your AI actions. Check Jira access and refresh.'; }
     finally {refresh.disabled=false;}

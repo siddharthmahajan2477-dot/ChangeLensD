@@ -462,6 +462,38 @@ main:has(.feature-workspace) {
 .cl-work-home button { margin: var(--ds-space-050, 4px); }
 .cl-work-home [hidden] { display: none !important; }
 .cl-connection-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--ds-space-100, 8px); }
+.cl-email-intake {
+  display: grid;
+  gap: var(--ds-space-100, 8px);
+}
+.cl-email-intake fieldset {
+  min-width: 0;
+  display: grid;
+  gap: var(--ds-space-100, 8px);
+  border: 1px solid var(--cl-edge);
+  border-radius: 6px;
+  padding: var(--ds-space-150, 12px);
+}
+.cl-email-intake legend { font-weight: 600; }
+.cl-email-intake label { display: grid; gap: var(--ds-space-050, 4px); }
+.cl-email-intake :is(input, textarea, select) { box-sizing: border-box; width: 100%; min-width: 0; }
+.cl-email-intake button { justify-self: start; }
+.cl-reporter-email fieldset {
+  min-width: 0;
+  display: grid;
+  gap: var(--ds-space-100, 8px);
+  border: 1px solid var(--cl-edge);
+  border-radius: 6px;
+  padding: var(--ds-space-150, 12px);
+}
+.cl-reporter-email label:has(:is(textarea,select)) { display: grid; gap: var(--ds-space-050, 4px); }
+.cl-reporter-email pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: var(--ds-space-100, 8px);
+  border: 1px solid var(--cl-edge);
+  border-radius: 6px;
+}
 @media(min-width:1050px) {
   .feature-workspace[data-surface=project]:not(.cld-enabled)>.cl-work-home {grid-column:2;grid-row:2;}
   .feature-workspace[data-surface=project]:not(.cld-enabled):has(.cl-work-home)>.workspace-overview-tools {grid-row:3;}
@@ -671,3 +703,30 @@ main:has(.feature-workspace) {
   .cl-cloud-wizard input, .cl-cloud-wizard textarea { box-sizing: border-box; max-width: 100%; }
   .workspace-hero > .cl-connection-status { max-width: 100%; }
 }
+
+.cl-automation-settings { display: grid; gap: var(--ds-space-150, 12px); }
+.cl-automation-settings fieldset {
+  min-width: 0;
+  display: grid;
+  gap: var(--ds-space-100, 8px);
+  border: 1px solid var(--cl-edge);
+  border-radius: 8px;
+  padding: var(--ds-space-150, 12px);
+}
+.cl-automation-modes { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+.cl-automation-settings label { display: flex; align-items: start; gap: var(--ds-space-100, 8px); }
+.cl-automation-settings label small { display: block; color: var(--cl-muted); }
+.cl-automation-modes label {
+  padding: var(--ds-space-100, 8px);
+  border: 1px solid var(--cl-edge);
+  border-radius: 6px;
+}
+.cl-automation-modes label:has(:checked) { background: var(--cl-selected); color: var(--cl-selected-ink); }
+.cl-automation-settings > button { justify-self: start; }
+
+.cl-passport-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: var(--ds-space-150, 12px);
+}
+.cl-passport-comparison dd { margin: 0; overflow-wrap: anywhere; }

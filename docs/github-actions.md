@@ -4,9 +4,10 @@ ChangeLens supports one CI provider per Jira project release policy. Choose **Gi
 
 ## Configure a repository
 
-1. A GitHub administrator creates a fine-grained token scoped to the selected repository. Grant **Actions: Read**, **Contents: Read**, and **Pull requests: Read** if Jira reviewers will attach pull requests. Confirm any organization approval is complete.
-2. A Forge deployment administrator sets the encrypted Forge variable `CL_GITHUB_REPOSITORY_TOKENS` in the same environment where the Jira app is installed. Its JSON object maps `<Forge installation UUID>/<Jira project numeric ID>/<GitHub repository numeric ID>` to the bound repository token. Use the installation UUID from the selected environment's Forge installation. Keep the token in Forge and out of Jira fields, logs, shell history and source control. Redeploy the environment after updating Forge variables.
-3. In **Project release policy**, enter the GitHub owner and repo, immutable repository ID, release branch, environment, numeric workflow ID, exact job name, exact test step name and evidence age limit. Set the Jira checklist and independent approvers as usual. Save, then select **Test saved CI connection**.
+1. A GitHub administrator creates a dedicated GitHub App in the customer account or organization. Grant read-only repository permissions for Actions, Contents, and Pull requests. Install it on the selected repository and generate its private key.
+2. In Jira, a project administrator saves a GitHub Actions release policy with the repository ID, branch, workflow ID, job, step, and environment.
+3. Open **Connections → GitHub Actions**. Enter the numeric App ID from the app settings, the installation ID from the GitHub installation settings URL, and the full PEM private key. Click **Verify and save GitHub connection**. The key is saved in encrypted Forge storage after GitHub confirms the configured repository, branch, and active workflow.
+4. Use **Test saved GitHub connection** to retest. ChangeLens obtains a short-lived token limited to the configured repository. Repeat verification with a new key to rotate credentials, then revoke the old key in GitHub. Existing saved repository token connections can still be read.
 
 The credential authorizes the app to show limited release evidence to Jira users who can browse the configured project and issue. Connect only repositories whose release evidence that Jira audience may see. The external URL still requires the viewer's own GitHub access. Rotate or remove the binding when the repository disconnects.
 

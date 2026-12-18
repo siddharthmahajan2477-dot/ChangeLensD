@@ -1,3 +1,4 @@
+import {canAutomate} from '../config/automation-forge.js';
 import {editSnapshot} from '../backend/edit-catalog.js';
 import {updateExceptionSubscription} from '../backend/project-capacity.js';
 import api,{route} from '@forge/api';
@@ -37,13 +38,14 @@ export async function scanExceptions(){
  for(const entry of page.results){
    const {account,id,project}=entry.value;
    try{
+     if (!await canAutomate(project, 'exceptionFollowup')) continue;
      const client=api.asUser(account),info=await inspect(client,id);
      if(info.owner!==account||info.project!==project)continue;
      for(const item of info.rows.filter(r=>r.due<=today)){
        const key='cl-expiry-attempt:'+hash(JSON.stringify([project,id,item.reference,item.due]));
        if(!await kvs.get(entry.key))break;
        try{await kvs.set(key,{state:'attempted'},{keyPolicy:'FAIL_IF_EXISTS'});}catch{continue;}
-       if (!await kvs.get(entry.key)) {
+       if (!await kvs.get(entry.key) || !await canAutomate(project, 'exceptionFollowup').catch(() => false)) {
          await kvs.delete(key);
          break;
        }

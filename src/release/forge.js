@@ -1,10 +1,12 @@
+import { currentOwnerAccountId, releaseOwnership, withOwnershipLock } from '../actions/acknowledgement.js';
 import {editSnapshot} from '../backend/edit-catalog.js';
 import { createHash, randomUUID } from 'node:crypto';
 import api, { getAppContext, route } from '@forge/api';
 import {evidenceGenerations} from './review-events.js';
 import { kvs, WhereConditions } from '@forge/kvs';
-import { assessPipeline, canApproveRelease, canonicalUuid, validateReleasePolicy, validateReleaseTarget } from './policy.js';
-import { checkGitHubConnection, githubClient, githubRepositoryPath, readGitHubEvidence } from './github.js';
+import { approvalDenial, assessPipeline, bitbucketReportRecovery, submitSnapshotApproval, canApproveRelease, canonicalUuid, validateReleasePolicy, validateReleaseTarget } from './policy.js';
+import { checkGitHubConnection, githubClient, githubCredential, githubFetch, githubRepositoryPath, readGitHubEvidence } from './github.js';
+import { bindGitHubApp } from './github-app.js';
 import { validateChecklist } from '../evidence/readiness.js';
 import { consumerCandidates } from '../dashboard/project-report.js';
 import { validateTemplate } from '../config/template.js';
@@ -58,10 +60,13 @@ export async function saveReleasePolicy({ context, payload }) {
   if (!response.ok) throw new Error('Jira rejected the release policy. Project administrator permission is required.');
   return { saved: true, [editSnapshot]:{before:previous && validateReleasePolicy(previous),after:policy} };
 }
-async function bitbucket() {
+async function bitbucket(interactive = true) {
   if (process.env.CL_BITBUCKET_ENABLED !== 'true') return null;
   const account = api.asUser().withProvider('changelens-bitbucket', 'bitbucket-cloud-api');
-  if (!(await account.hasCredentials())) await account.requestCredentials();
+  if (!(await account.hasCredentials())) {
+    if (!interactive) return null;
+    await account.requestCredentials();
+  }
   return async path => {
     let response;
     try { response = await account.fetch(path, { method: 'GET', headers: { Accept: 'application/json' }, redirect: 'error' }); }
@@ -84,11 +89,31 @@ function releaseSubject(ctx, target) {
     artifact: target.artifact, environment: ctx.policy.environment
   });
 }
-export async function checkReleaseConnection({ context }) {
+export async function saveGitHubAppConnection({ context, payload }) {
+  const project = projectIdFrom(context);
+  const policy = await readPolicy(project);
+  if (policy?.provider !== 'github') return { status: 'unavailable', message: 'Save the GitHub Actions release policy first.' };
+  return bindGitHubApp(project, policy, payload,
+    token => checkGitHubConnection(githubFetch(token), policy));
+}
+
+export async function saveGitHubCredential({ context, payload }) {
+  const projectId = projectIdFrom(context);
+  const policy = await readPolicy(projectId);
+  if (policy?.provider !== 'github') return {
+    status: 'unavailable', message: 'Save a GitHub Actions release policy for this project first.'
+  };
+  return githubCredential(projectId, policy, payload.token);
+}
+export async function checkReleaseConnection({ context, payload = {} }) {
   const policy = await readPolicy(projectIdFrom(context));
   if (!policy) return { status: 'unavailable', message: 'Save the project release policy first.' };
+  if (payload.provider && policy.provider !== payload.provider) return {
+    status: 'unavailable', message: 'The saved project policy uses ' +
+      (policy.provider === 'github' ? 'GitHub Actions' : 'Bitbucket Pipelines') + '. Select the matching provider in the release policy.'
+  };
   if (policy.provider === 'github') {
-    return {...await checkGitHubConnection(githubClient(installation(), projectIdFrom(context), policy), policy),provider:'github'};
+    return {...await checkGitHubConnection(await githubClient(installation(), projectIdFrom(context), policy), policy),provider:'github'};
   }
   const fetch = await bitbucket();
   if (!fetch) return { provider:'bitbucket', status: 'unavailable', message: 'A Forge administrator must enable Bitbucket OAuth.' };
@@ -144,9 +169,9 @@ function assessArtifact(ctx, target) {
   }
 }
 
-async function readEvidence(policy, target) {
-  const fetch = await bitbucket();
-  if (!fetch) return { status: 'unknown', reasons: ['A Forge administrator must enable Bitbucket OAuth.'] };
+async function readEvidence(policy, target, interactive) {
+  const fetch = await bitbucket(interactive);
+  if (!fetch) return { status: 'unknown', reasons: [interactive ? 'A Forge administrator must enable Bitbucket OAuth.' : 'Bitbucket CI coverage is unavailable. Check the Bitbucket connection in Jira.'] };
   const base = root(policy);
   const runPath = `${base}/pipelines/${ref('{' + target.runId + '}')}`;
   const stepPath = `${runPath}/steps/${ref('{' + target.stepId + '}')}`;
@@ -154,6 +179,8 @@ async function readEvidence(policy, target) {
     fetch(`${base}/refs/branches/${ref(policy.branch)}`), fetch(runPath), fetch(stepPath), fetch(`${stepPath}/test_reports`)
   ]);
   if ([branch, run, step, report].some(item => !item.data)) {
+    const recovery = bitbucketReportRecovery(policy, target, run.data, step.data, report.status);
+    if (recovery) return { status: 'unknown', reasons: [recovery.message], recovery };
     return { status: 'unknown', reasons: [`Bitbucket evidence unavailable. Check access and run IDs (branch ${branch.status}, run ${run.status}, step ${step.status}, report ${report.status}).`] };
   }
   const assessment = assessPipeline({ policy, target, branch: branch.data, run: run.data,
@@ -184,7 +211,7 @@ async function readConsumers(ctx, loadChecklist) {
   return { status, rows };
 }
 
-async function evaluate(ctx, loadChecklist) {
+async function evaluate(ctx, loadChecklist, { readOnly = false } = {}) {
   const target = await kvs.get(targetKey(ctx.issueId));
   const canEdit = ctx.user === ctx.assignee || ctx.approvers.includes(ctx.user);
   if (!ctx.policy || target?.projectId !== ctx.projectId || target.provider !== ctx.policy.provider) {
@@ -192,12 +219,13 @@ async function evaluate(ctx, loadChecklist) {
   }
   const data = validateReleaseTarget(target, ctx.policy.provider);
   const artifact = assessArtifact(ctx, target);
-  const [ci, checklist, consumers, required, pact] = await Promise.all([
+  const [ci, checklist, consumers, required, pact, ownership] = await Promise.all([
     ctx.policy.provider === 'github'
-      ? readGitHubEvidence(githubClient(installation(), ctx.projectId, ctx.policy), ctx.policy, data, ctx.issue.key)
-      : readEvidence(ctx.policy, data),
+      ? githubClient(installation(), ctx.projectId, ctx.policy).then(fetch => readGitHubEvidence(fetch, ctx.policy, data, ctx.issue.key))
+      : readEvidence(ctx.policy, data, !readOnly),
     loadChecklist(ctx.issue.key).catch(() => ({ status: 'unavailable' })),
-    readConsumers(ctx, loadChecklist), requiredChecks(ctx.projectId), readPactCompatibility(ctx, data.commit)
+    readConsumers(ctx, loadChecklist), requiredChecks(ctx.projectId), readPactCompatibility(ctx, data.commit),
+    releaseOwnership(ctx.issueId, ctx.assignee, ctx.user)
   ]);
   const pairs = new Map();
   for (const row of consumers.rows) {
@@ -221,7 +249,7 @@ async function evaluate(ctx, loadChecklist) {
     checks.reasons.push(...(!required.length ? [{ code: 'configure-required-project-checklist' }] :
       missing.map(name => ({ code: 'missing-required-check', name }))));
   }
-  const reasons = ctx.assignee ? [] : ['Assign a release owner in Jira before approval.'];
+  const reasons = ctx.assignee || ownership.acknowledged?.length ? [] : ['Assign a release owner in Jira before approval.'];
   const states = [ci.status, checks.status, consumers.status, ...(reasons.length ? ['unknown'] : []),
     ...(pact.mode === 'required' ? [pact.status] : []), ...(ctx.policy.passportEnabled ? [artifact.status] : [])];
   const status = states.includes('blocked') ? 'blocked' : states.includes('unknown') ? 'unknown' : 'ready';
@@ -229,21 +257,24 @@ async function evaluate(ctx, loadChecklist) {
   const snapshot = { issueKey: ctx.issue.key, projectId: ctx.projectId, target: data, targetRevision: target.revision,
     ownerAccountId: ctx.assignee,
     environment: ctx.policy.environment, policyVersion, policy: ctx.policy, required, ci, checks, consumers, pact: pactView, artifact };
-  const changes=await evidenceGenerations([ctx.issue.key,...consumers.rows.filter(row=>row.state!=='unknown').map(row=>row.key)]);
+  const changes=await evidenceGenerations([ctx.issue.key,...consumers.rows.filter(row=>row.state!=='unknown').map(row=>row.key)], { subscribe: !readOnly });
   if(changes.length)snapshot.jiraEvidenceChanges=changes;
   const digest = fingerprint(snapshot);
   const storedApproval = await kvs.get(approvalPrefix(ctx.issueId) + digest);
   const approval = storedApproval?.snapshot && fingerprint(storedApproval.snapshot) === digest &&
-    ctx.approvers.includes(storedApproval.actor) && storedApproval.actor !== target.author &&
+    ctx.approvers.includes(storedApproval.actor) &&
+    !approvalDenial({ actor: storedApproval.actor, targetAuthor: target.author, ownership }) &&
     Number.isFinite(Date.parse(storedApproval.at)) ? storedApproval : null;
   const history = storedApproval ? null : await kvs.query().where('key', WhereConditions.beginsWith(approvalPrefix(ctx.issueId))).limit(5).getMany()
     .catch(() => null);
+  const approvalGate = { state: status, priorApproval: storedApproval, approvers: ctx.approvers, actor: ctx.user, targetAuthor: target.author, ownership };
   const previousApproval = history?.results.some(item => item.value?.snapshot?.projectId === ctx.projectId);
   const approvalStatus = approval ? 'current' : storedApproval ? 'unverifiable' :
     previousApproval ? 'superseded' : history && !history.nextCursor ? 'missing' : 'unverifiable';
   return { status, canEdit, target: { ...data, artifact: target.artifact ?? '' }, environment: ctx.policy.environment, owner: ctx.owner, policyVersion,
     passportEnabled: ctx.policy.passportEnabled, artifact, digest, reasons, ci, checks, consumers, pact: pactView,
-    canApprove: canApproveRelease({ state: status, priorApproval: storedApproval, approvers: ctx.approvers, actor: ctx.user, targetAuthor: target.author }),
+    canApprove: canApproveRelease(approvalGate),
+    approvalDenial: approvalDenial(approvalGate),
     approval: approval ? { at: approval.at, actor: approval.actor } : null,
     canIssuePassport: status === 'ready' && artifact.status === 'ready' && approval?.actor === ctx.user && ctx.approvers.includes(ctx.user),
     approvalStatus, priorApproval: Boolean(previousApproval), snapshot };
@@ -279,9 +310,9 @@ export async function currentProofTarget(projectId, issueId) {
   return {target: validateReleaseTarget(target), repoUuid: policy.repoUuid, environment: policy.environment, signer: buildSigner(policy)};
 }
 
-export async function getReleaseReadiness({ context }, loadWorkflow, loadChecklist) {
+export async function getReleaseReadiness({ context }, loadWorkflow, loadChecklist, options) {
   const ctx = await releaseContext(context, loadWorkflow);
-  const result = await evaluate(ctx, loadChecklist);
+  const result = await evaluate(ctx, loadChecklist, options);
   const { snapshot, ...view } = result;
   return { ...view, provider: ctx.policy?.provider ?? 'bitbucket', signer: buildSigner(ctx.policy), repoUuid: ctx.policy?.repoUuid ?? null, maxAgeHours: ctx.policy?.maxAgeHours ?? null };
 }
@@ -289,10 +320,25 @@ export async function approveReleaseSnapshot({ context, payload }, loadWorkflow,
   const ctx = await releaseContext(context, loadWorkflow);
   if (!ctx.approvers.includes(ctx.user)) throw new Error('Only a configured release approver can approve.');
   const result = await evaluate(ctx, loadChecklist);
-  if (!result.canApprove || result.digest !== payload?.digest) throw new Error('Readiness or approvals changed. Load a fresh review. The target author cannot approve their own target.');
-  const approval = { at: new Date().toISOString(), actor: ctx.user, snapshot: result.snapshot };
-  await kvs.set(approvalPrefix(ctx.issueId) + result.digest, approval, { keyPolicy: 'FAIL_IF_EXISTS' });
-  return { at: approval.at };
+  return submitSnapshotApproval(result, payload?.digest, () => withOwnershipLock(ctx.issueId, async () => {
+    // CI reads may outlast an acknowledgement in another tab. Recheck while
+    // acknowledgement writes for this issue are serialized.
+    const [assignee, target] = await Promise.all([
+      currentOwnerAccountId(context), kvs.get(targetKey(ctx.issueId))
+    ]);
+    if (target?.revision !== result.snapshot.targetRevision || target?.projectId !== ctx.projectId) {
+      return { status: 'denied', reason: 'The release target changed. Load a fresh review.' };
+    }
+    const ownership = await releaseOwnership(ctx.issueId, assignee, ctx.user);
+    const reason = approvalDenial({ actor: ctx.user, targetAuthor: target.author, ownership });
+    if (reason) return { status: 'denied', reason };
+    if (assignee !== result.snapshot.ownerAccountId) {
+      return { status: 'denied', reason: 'The Jira assignee changed. Load a fresh review.' };
+    }
+    const approval = { at: new Date().toISOString(), actor: ctx.user, snapshot: result.snapshot };
+    await kvs.set(approvalPrefix(ctx.issueId) + result.digest, approval, { keyPolicy: 'FAIL_IF_EXISTS' });
+    return { at: approval.at };
+  }));
 }
 export async function exportReleaseApprovals({ context }, loadWorkflow) {
   const ctx = await releaseContext(context, loadWorkflow);
@@ -310,7 +356,7 @@ export async function exportReleaseApprovals({ context }, loadWorkflow) {
       const path = githubRepositoryPath(policy);
       const cacheKey = path + '/' + policy.githubRepoId;
       if (!checked.has(cacheKey)) {
-        const fetch = githubClient(installation(), ctx.projectId, policy);
+        const fetch = await githubClient(installation(), ctx.projectId, policy);
         checked.set(cacheKey, fetch ? String((await fetch(path)).data?.id) : null);
       }
       if (checked.get(cacheKey) !== policy.githubRepoId) continue;

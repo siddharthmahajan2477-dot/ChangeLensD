@@ -24,8 +24,10 @@ export function mountRehearsal(host,name,invoke,openFeature){
      details.append(el('summary', label), ...content);
      return details;
    }
+   const currentProof = section('Acceptance criteria and proof', proof);
+   currentProof.open = true;
    panel.append(
-     section('Acceptance criteria and proof', proof),
+     currentProof,
      section('Import signed CI report', form),
      section('Recorded run history', refresh, output),
      status
@@ -41,9 +43,32 @@ export function mountRehearsal(host,name,invoke,openFeature){
    } else {
      if (release.target) proof.append(el('p', 'Current candidate · ' + release.target.commit));
      checklist.checks.forEach((check, index) => {
-       const receipt = criterionReceipt({...check, id:String(index + 1)}, checklist, release, history);
+       const receipt = criterionReceipt({...check, id:String(index + 1)}, checklist, release, history, { includeProof: true });
        const card = el('article');
        card.append(el('h4', check.name), el('strong', receipt.verdict), el('p', receipt.reason));
+       if (receipt.verdict === 'No test linked' || receipt.verdict === 'Result not received') {
+         const recovery = receipt.recovery;
+         const fix = el('button', recovery === 'import' ? 'Open signed report import' :
+           recovery === 'target' ? 'Open release readiness' :
+           recovery === 'signer' ? 'Open release setup' : 'Open saved review checklist');
+         fix.type = 'button';
+         fix.onclick = () => {
+           if (recovery === 'import') { form.closest('details').open = true; message.focus(); }
+           else if (recovery === 'target') openFeature('Release Readiness Dashboard');
+           else if (recovery === 'signer') openFeature('Guided Release Readiness Setup');
+           else openFeature('Saved Review Checklists');
+         };
+         card.append(fix);
+       }
+       if (receipt.proof) {
+         const stages = el('ol');
+         const labels = ['Known-bad version', 'Fix', 'Candidate'];
+         const results = { pass: 'Passed', fail: 'Failed', untested: 'Not tested', conflict: 'Merge conflict' };
+         receipt.proof.steps.forEach((step, position) => {
+           stages.append(el('li', labels[position] + ' · ' + (results[step.result] ?? 'Unavailable')));
+         });
+         card.append(stages);
+       }
        if (receipt.source) {
          const source = el('button', 'Open matching pipeline run');
          source.type = 'button';
@@ -52,6 +77,15 @@ export function mountRehearsal(host,name,invoke,openFeature){
            catch { status.textContent = 'Could not open the pipeline run.'; }
          };
          card.append(source);
+       }
+       if (receipt.proof) {
+         const { binding, suite, steps } = receipt.proof;
+         const details = el('details');
+         details.append(el('summary', 'Signed report details'), el('p', 'Checklist snapshot · ' + binding.snapshotId),
+           el('p', 'Criterion position · ' + binding.checkId), el('p', 'Reviewed suite SHA-256 · ' + suite),
+           el('p', 'Bitbucket run UUID · ' + binding.runId));
+         for (const step of steps) details.append(el('p', step.stage + ' commit · ' + step.commits.join(' / ')));
+         card.append(details);
        }
        proof.append(card);
      });

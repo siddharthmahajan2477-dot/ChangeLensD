@@ -28,6 +28,22 @@ export function approvedRunning(approved,live) {
   return {status:matching===observed.length?'Match':matching?'Mixed running artifacts':'Mismatch',expected,observed};
 }
 
+export function passportComparison(approved, live, comparison = approvedRunning(approved, live)) {
+  const observed = comparison?.observed ?? [];
+  const available = ['Match', 'Mismatch', 'Mixed running artifacts'].includes(comparison?.status);
+  const reason = available ? '' : !comparison?.expected ? 'No approved artifact digest for this target.' :
+    !live ? 'Run a live deployment check for this environment.' :
+    !observed.length ? 'The provider did not return an immutable running artifact digest.' :
+    'The live check returned incomplete digest coverage for the workload.';
+  return {
+    approval: approved?.at ?? 'Unavailable',
+    approved: comparison?.expected ?? 'Unavailable',
+    observed: observed.length ? observed.join(', ') : 'Unavailable',
+    status: available ? comparison.status : 'Comparison unavailable',
+    reason
+  };
+}
+
 export function cloudDiagnostic(httpStatus) {
   return ({401:{reason:'authentication-required',message:'The provider rejected authentication. Update credentials, then retest.'},
     403:{reason:'access-denied',message:'The provider denied access. Check the read permissions, then retest.'},

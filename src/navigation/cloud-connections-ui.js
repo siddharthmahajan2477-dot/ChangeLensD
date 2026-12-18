@@ -125,7 +125,7 @@ export function mountCloudConnections(host,invoke,onChanged,{open=false,environm
     const environment = node('input');
     environment.required = true;
     environment.maxLength = 64;
-    environment.placeholder = 'e.g. staging';
+    environment.placeholder = 'Environment from your Jira release policy';
     const fields = node('div');
     const help = node('p');
     const permissions = node('p');
@@ -229,7 +229,7 @@ export function mountCloudConnections(host,invoke,onChanged,{open=false,environm
     const finishWorkload=()=>{
       for (const field of workloadStep.querySelectorAll('input,textarea')) if (!field.reportValidity()) return;
       if (!validCloudEnvironment(environment.value.trim())) {
-        status.textContent='Enter a Jira environment name, for example staging.';
+        status.textContent='Enter the Jira environment name.';
         environment.focus();
         return;
       }
@@ -256,7 +256,7 @@ export function mountCloudConnections(host,invoke,onChanged,{open=false,environm
     };
     test.onclick = () => send('test');
     providerStep.append(label('Find a provider',search),label('Provider',provider),nextProvider);
-    workloadStep.append(label('Jira environment',environment,'Use the environment name in your Jira release policy, for example staging.'),
+    workloadStep.append(label('Jira environment',environment,'Use the environment name in your Jira release policy.'),
       help,permissions,fields,changeProvider,nextWorkload);
     verifyStep.append(review,editWorkload,test,save);
     workloadStep.hidden=verifyStep.hidden=true;
@@ -402,7 +402,7 @@ function healthSetup(environment,invoke,onChanged) {
   details.dataset.cloudHealth=environment;
   const input=node('input');
   input.type='url';
-  input.placeholder='https://app.example.com/health';
+  input.placeholder='Public HTTPS health endpoint';
   input.maxLength=300;
   const label=node('label','Health URL ');
   label.append(input);

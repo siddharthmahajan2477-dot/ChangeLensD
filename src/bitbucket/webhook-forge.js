@@ -1,3 +1,4 @@
+import { canAutomate } from '../config/automation-forge.js';
 import api, { getAppContext, route } from '@forge/api';
 import { matchSignedPullRequest } from './webhook.js';
 
@@ -15,6 +16,7 @@ export async function associatePullRequest(request) {
   if (match.status !== 'accepted' || !match.keys?.length) return { outputKey: match.status };
   const jira = api.asApp();
   try {
+    if (!await canAutomate(projectId, 'pullRequestLinks')) return { outputKey: 'unavailable' };
     for (const key of match.keys) {
       const current = await jira.requestJira(route`/rest/api/3/issue/${key}?fields=project`);
       if ([403, 404].includes(current.status)) continue;

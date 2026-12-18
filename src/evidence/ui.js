@@ -423,7 +423,8 @@ refreshAttachments();
 mountConfluenceReader(document.querySelector('#confluence-reader'), invoke);
 mountBitbucket(document.querySelector('#teamwork-graph'), invoke, router);
 mountIssueWorkflow(document.querySelector('#issue-context'), invoke, router);
-mountReleaseReadiness(document.querySelector('#issue-context'), invoke, router);
+mountReleaseReadiness(document.querySelector('#issue-context'), invoke, router,
+  () => main.dispatchEvent(new Event('changelens:open-checklist')));
 mountDuplicateReview(document.querySelector('#issue-context'), invoke, router);
 const discoverButton = document.querySelector('#discover-links');
 discoverButton.addEventListener('click', async () => {

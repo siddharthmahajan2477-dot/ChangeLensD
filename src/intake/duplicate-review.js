@@ -1,3 +1,4 @@
+import {canAutomate} from '../config/automation-forge.js';
 import {permitsIntake} from '../backend/project-grant.js';
 import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
@@ -56,7 +57,7 @@ export async function flagCreatedIssue(event) {
   if (!issueResponse.ok) return;
   const issue = await issueResponse.json();
   const projectId = issue.fields?.project?.id;
-  if (!validId(projectId) || typeof issue.fields?.summary !== 'string') return;
+  if (!validId(projectId) || typeof issue.fields?.summary !== 'string' || !await canAutomate(projectId, 'duplicateReview')) return;
   const setting = await app.requestJira(route`/rest/api/3/project/${projectId}/properties/changelens-intake-event-v1`);
   if (!setting.ok) return;
   const rule = (await setting.json()).value;

@@ -30,7 +30,10 @@ export async function cloudRollbackView(context, report, environment) {
   const target = config ? rollbackCandidate(report) : null;
   const safe = request && {
     id:request.id, status:request.status, target:request.target, requestedAt:request.requestedAt,
-    approvedAt:request.approvedAt, requester:request.requester, approver:request.approver, receiptAt:request.receiptAt, runUrl:request.runUrl, timeline:rollbackTimeline(request)
+    approvedAt:request.approvedAt, requester:request.requester, approver:request.approver, receiptAt:request.receiptAt, runUrl:request.runUrl,
+    workflowUrl: config && request.workflow === fingerprint(config)
+      ? 'https://github.com/' + config.owner + '/' + config.repository + '/actions/workflows/' + config.workflowId : undefined,
+    timeline:rollbackTimeline(request)
   };
   return { configured:Boolean(config), target, request:safe || null };
 }

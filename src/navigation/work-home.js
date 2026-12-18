@@ -1,3 +1,8 @@
+import { capabilityLimits } from './capability-limits.js';
+import {mountGitHubAppSetup} from './github-app-ui.js';
+import {approvePactOrigin} from './cloud-egress.js';
+import {customerCloudEndpoint} from '../release/customer-cloud.js';
+import {mountAutomationSettings} from '../config/automation-ui.js';
 import {mountChangeReview} from './change-review.js';
 import {reportButtons} from './report-download.js';
 import {mapFeatures} from './diagram-catalog.js';
@@ -24,10 +29,10 @@ function button(text, click) {
   return item;
 }
 const integrations = [
-  ['Bitbucket Cloud', 'Authorize repository access', 'Bitbucket Cloud Pull Request Lookup', 'oauthEnabled'],
-  ['GitHub Actions', 'Configure GitHub release evidence', 'Guided Release Readiness Setup'],
+  ['Bitbucket Cloud', 'Authorize repository access', 'Bitbucket Cloud Pull Request Lookup', 'bitbucketAuthorized'],
+  ['GitHub Actions', 'Configure GitHub release evidence', 'Guided Release Readiness Setup', 'github'],
   ['Bitbucket Pipelines and Passport', 'Configure project release policy', 'Guided Release Readiness Setup', 'policy'],
-  ['Postmark email', 'Review intake and delivery records', 'Email Intake Recovery', 'mail'],
+  ['Email to Jira ticket (Postmark)', 'Receive mail at an intake address and create Jira issues', 'Email Intake Recovery', 'mail'],
   ['Confluence', 'Open page reader', 'Confluence Page Reader'],
   ['Teamwork Graph', 'Look up linked pull requests', 'Teamwork Graph Pull Request Lookup'],
   ['Rovo', 'Open assistant guide', 'Rovo ChangeLens Assistant'],
@@ -39,14 +44,14 @@ const integrations = [
 ];
 const setupSteps = {
   'Bitbucket Cloud': 'A deployment admin configures the Bitbucket OAuth consumer with repository, PR and Pipelines read access. Save the repository in Project release policy below, then authorize your account during the access check.',
-  'GitHub Actions': 'Select GitHub Actions in Project release policy. A Forge administrator supplies a read-only credential bound to this Jira project and GitHub repository. Save the policy, then test the saved connection.',
+  'GitHub Actions': 'Save the GitHub Actions release policy, then verify a GitHub App owned by your team. Jira project users may see release evidence for the configured repository.',
   'Bitbucket Pipelines and Passport': 'Set the branch, pipeline, required test step and evidence age in Project release policy. For Passport, enable artifact binding and enter the three public signing keys there. Keep private keys in the CI environment.',
-  'Postmark email': 'The deployment admin binds the installation, project, allowed senders and issue type in Forge, sets encrypted webhook credentials, then connects the Postmark inbound stream. Use a real delivery receipt to confirm intake.',
+  'Email to Jira ticket (Postmark)': 'Choose a Jira issue type and allowed senders, then add the generated webhook to your Postmark inbound stream. Send a test email and check its Jira receipt.',
   'Confluence': 'Enter the numeric ID of a page you can read with this Atlassian account.',
   'Teamwork Graph': 'Select an issue linked to a PR indexed by the site. Run the lookup with your own Jira permissions.',
   'Rovo': 'Select ChangeLens Assistant in Ask Rovo. Use the issue below to check the shared Jira action, then ask the assistant to summarize the same issue.',
   'Atlassian MCP': 'In your authorized Atlassian MCP client, enable ChangeLens Context and select Read change issue context. Check the shared Jira action here, then call the tool with the same issue key in your client.',
-  'Pact': 'Allowlist the broker origin in Forge and configure the project-bound provider and encrypted read token. Select a Pact mode and environment in Project release policy, then check an issue with a saved release target.',
+  'Pact': 'Enter your Pact Broker origin, Pacticipant and read-only token. Authorize broker access, then save a Pact mode and environment in the release policy.',
   'Argo': 'Enter the rollout public key under Passport in Project release policy. Configure the signed rollout sender and trusted run origin in the deployment environment. Select an issue to inspect its received rollout evidence.',
   'Optional CRM': 'A project administrator can enable CRM after confirming who can read customer records.',
   'Forge LLM': 'A deployment admin enables Forge model access and sets CL_LLM_ENABLED=true for this environment. Choose an issue and explicitly request one model call to verify the release brief.'
@@ -67,13 +72,14 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
   reportAnchor.hidden = true;
   reports.append(node('summary', 'Workspace reports'), reportAnchor);
   mountReports(reportAnchor);
-  home.append(areas, nav, body, reports);
+  const limits = button('What ChangeLens can and cannot do', () => chooseArea('limits'));
+  home.append(areas, limits, nav, body, reports);
   hero.after(home);
   let taskMode = false, mine = false;
   let taskPages = [null];
   let destination, generation = 0, selected = '';
   const tabs = new Map();
-  const areaButtons = new Map();
+  const areaButtons = new Map([['limits', limits]]);
 
   async function openIssueFeature(feature, status) {
     try {
@@ -90,6 +96,15 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
     areaButtons.forEach((control, id) => control.setAttribute('aria-pressed', String(id === area)));
     nav.hidden = reports.hidden = area !== 'workspace';
     onArea(area);
+    if (area === 'limits') {
+      const heading = node('h2', 'What ChangeLens can and cannot do');
+      heading.tabIndex = -1;
+      const list = node('ul');
+      list.append(...capabilityLimits.map(line => node('li', line)));
+      body.replaceChildren(heading, list, button('Back to Workspace', () => chooseArea('workspace')));
+      heading.focus();
+      return;
+    }
     if (area === 'workspace') {
       if (!cloudSetup?.skipDestination) return choose(destination || 'Today');
       return;
@@ -109,7 +124,8 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
       body.append(checklist, status);
       const version = generation;
       if (surface === 'issue' || selected) mountCloudReview(body, invoke, {
-        issueKey: surface === 'project' ? selected : undefined, active: () => version === generation, cloudSetup
+        issueKey: surface === 'project' ? selected : undefined, active: () => version === generation, cloudSetup,
+        openReleaseReview: () => openIssueFeature('Release Readiness Dashboard', status)
       });
       else {
         mountCloudConnections(body,invoke,() => {},cloudSetup);
@@ -162,6 +178,7 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
     tabs.forEach((tab, key) => tab.setAttribute('aria-pressed', String(key === place)));
     body.replaceChildren(node('h2', place));
     if (place === 'Connections') void connections(version);
+    else if (place === 'Automation') mountAutomationSettings(body,invoke);
     else if (place === 'Today') void today(version);
     else workflows(place,body);
   }
@@ -390,6 +407,80 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
     });
     const state = await invoke('getConnectionSettings').catch(()=>null);
     if(version!==generation)return;
+    if (!activeName) {
+      const cloud = node('article');
+      cloud.append(node('h3', 'Cloud deployments'),
+        node('p', 'Connect or retest a workload and check live deployment evidence.'),
+        button('Connect Cloud', () => chooseArea('cloud', { open: true })));
+      grid.append(cloud);
+      const mailbox = node('article');
+      mailbox.append(
+        node('h3', 'Connect an existing inbox'),
+        node('p', 'Sign in to Gmail and choose a message to import into this project.'),
+        button('Open Gmail setup', () => {
+          body.replaceChildren(node('h2', 'Connect Gmail inbox'));
+          void connections(++generation, 'Gmail');
+        }),
+        node('p', 'Yahoo Mail, Outlook and custom mailbox sign-in are unavailable.')
+      );
+      grid.append(mailbox);
+    }
+    if (activeName === 'Gmail') {
+      const panel = node('article');
+      const status = node('p');
+      status.setAttribute('role', 'status');
+      const form = node('form');
+      const messages = node('select');
+      const types = node('select');
+      const messageLabel = node('label', 'Gmail message');
+      const typeLabel = node('label', 'Jira issue type');
+      messageLabel.append(messages);
+      typeLabel.append(types);
+      const submit = node('button', 'Create Jira ticket');
+      submit.type = 'submit';
+      form.append(messageLabel, typeLabel, submit);
+      form.hidden = true;
+      const connect = button('Connect Gmail and load inbox', async () => {
+        connect.disabled = true;
+        form.hidden = true;
+        status.textContent = 'Opening Gmail authorization or reading the inbox…';
+        try {
+          const result = await invoke('listGmailMessages');
+          messages.replaceChildren(new Option('Select a message', ''), ...result.messages.map(item => new Option(item.subject, item.id)));
+          types.replaceChildren(...result.issueTypes.map(item => new Option(item.name, item.id)));
+          messages.required = true;
+          types.required = true;
+          form.hidden = !result.messages.length || !result.issueTypes.length;
+          status.textContent = !result.messages.length ? 'Connected to ' + result.mailbox + '. The inbox is empty.' :
+            !result.issueTypes.length ? 'Connected, but this project has no supported issue type.' :
+            'Connected to ' + result.mailbox + '. Choose one recent inbox message.';
+        } catch (error) { status.textContent = error.message || 'Could not open Gmail.'; }
+        finally { connect.disabled = false; }
+      });
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        submit.disabled = true;
+        status.textContent = 'Checking for an existing ticket…';
+        try {
+          const result = await invoke('createIssueFromGmail', { messageId: messages.value, issueTypeId: types.value });
+          if (result.status === 'created' || result.status === 'duplicate') {
+            status.textContent = result.status === 'created' ? 'Created ' + result.issueKey + '.' :
+              result.issueKey ? 'Already imported as ' + result.issueKey + '.' : 'This email was already imported.';
+            if (result.issueKey) status.append(' ', button('Open Jira ticket', () => openIssue(result.issueKey)));
+          } else {
+            status.textContent = {
+              'plain-text-unavailable': 'This message has no supported plain-text body.',
+              'jira-rejected': 'Jira rejected the ticket. Check create permissions and required fields.',
+              pending: 'Ticket creation is unconfirmed. Retry this message to check its existing Jira record.',
+              invalid: 'The message or Jira issue type is unavailable. Reload the inbox.'
+            }[result.status] ?? 'Could not import this message.';
+          }
+        } catch (error) { status.textContent = error.message || 'Could not import this message.'; }
+        finally { submit.disabled = false; }
+      });
+      panel.append(node('h3', 'Import one Gmail message'), connect, status, form);
+      grid.append(panel);
+    }
     for(const [name,,,field] of integrations) {
       const card=node('article'), status=node('p',field ? (state ? (state[field] ? 'Configured' : 'Setup required') : 'Settings unavailable') : 'Verification pending');
       status.setAttribute('role','status');
@@ -415,6 +506,90 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
       card.append(setup);
       if (['Bitbucket Cloud','Bitbucket Pipelines and Passport','GitHub Actions','Pact','Argo'].includes(name)) {
         setup.append(button('Edit project policy',()=>{policy.open=true;policy.querySelector('summary').focus();}));
+      }
+      if (name === 'GitHub Actions') {
+        const controls = node('div');
+        setup.append(controls);
+        void mountGitHubAppSetup(controls, status, invoke);
+      }
+      if (name === 'Pact') {
+        const pact = name === 'Pact';
+        const form = node('form');
+        const provider = node('input');
+        const broker = node('input');
+        if (pact) {
+          broker.type = 'url';
+          broker.required = true;
+          broker.maxLength = 260;
+          const brokerLabel = node('label', 'Pact Broker origin');
+          brokerLabel.append(broker);
+          form.append(brokerLabel);
+          provider.required = true;
+          provider.maxLength = 100;
+          const providerLabel = node('label', 'Pacticipant name');
+          providerLabel.append(provider);
+          form.append(providerLabel);
+        }
+        const token = node('input');
+        token.type = 'password';
+        token.autocomplete = 'off';
+        token.required = true;
+        token.maxLength = 512;
+        const tokenLabel = node('label', pact ? 'Read-only Pact Broker token' : 'Fine-grained GitHub repository token');
+        tokenLabel.append(token);
+        const submit = node('button', 'Verify and save connection');
+        submit.type = 'submit';
+        form.append(tokenLabel, submit);
+        form.addEventListener('submit', async event => {
+          event.preventDefault();
+          submit.disabled = true;
+          const origin = pact ? customerCloudEndpoint(broker.value)?.origin : null;
+          if (pact && !origin) {
+            submit.disabled = false;
+            status.textContent = 'Enter a public HTTPS origin for your Pact Broker.';
+            broker.focus();
+            return;
+          }
+          const credential = token.value.trim();
+          status.textContent = 'Checking access with the provider…';
+          try {
+            if (pact) await approvePactOrigin(origin);
+            token.value = '';
+            const result = await invoke(pact ? 'savePactCredential' : 'saveGitHubCredential',
+              { token: credential, ...(pact ? { origin, provider: provider.value.trim() } : {}) });
+            status.textContent = result.message;
+          } catch {
+            status.textContent = 'Could not save the connection. Confirm project administrator access and retry.';
+          } finally {
+            submit.disabled = false;
+          }
+        });
+        setup.append(form);
+      }
+      if (name === 'Argo') {
+        const endpoint = node('div');
+        const show = button('Get signed rollout endpoint', async () => {
+          show.disabled = true;
+          endpoint.replaceChildren();
+          try {
+            const result = await invoke('getArgoConnectionSetup');
+            status.textContent = result.message;
+            if (result.url) {
+              const label = node('label', 'Signed rollout webhook URL');
+              const url = node('input');
+              url.type = 'url';
+              url.readOnly = true;
+              url.value = result.url;
+              label.append(url);
+              endpoint.append(label);
+            }
+          } catch {
+            status.textContent = 'Could not read rollout setup. Confirm project administrator access.';
+          } finally {
+            show.disabled = false;
+          }
+        });
+        setup.append(show, endpoint);
       }
       if (issueChecks.has(name)) {
         const input=node('input');
@@ -484,7 +659,7 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
         const verify=button(name==='GitHub Actions'?'Test saved GitHub connection':'Check repository and pipeline access',async()=>{
           verify.disabled=true;
           try {
-            const result=await invoke('checkReleaseConnection');
+            const result=await invoke('checkReleaseConnection',{provider:name==='GitHub Actions'?'github':'bitbucket'});
             status.textContent=result.message+' · '+new Date().toLocaleTimeString();
             if(result.status==='connected') fix.replaceChildren(status);
             else if(name==='Bitbucket Cloud' && result.reason==='access-denied') {
@@ -498,10 +673,117 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
         });
         setup.append(verify);
       }
-      if(name === 'Postmark email') {
+      if(name === 'Email to Jira ticket (Postmark)') {
+        const form = node('form');
+        form.className = 'cl-email-intake';
+        const senderBlock = node('fieldset');
+        const receiverBlock = node('fieldset');
+        senderBlock.append(node('legend', 'Sender · From'));
+        receiverBlock.append(node('legend', 'Receiver · To'));
+        const senders = node('textarea');
+        senders.required = true;
+        senders.maxLength = 4096;
+        senders.rows = 3;
+        const senderLabel = node('label', 'Allowed sender emails (one per line or comma-separated)');
+        senderLabel.append(senders);
+        let defaultSender;
+        const useDefault = button('Use my Atlassian email', () => {
+          const entries = senders.value.split(/[\n,]/).map(value => value.trim()).filter(Boolean);
+          if (!entries.some(email => email.toLowerCase() === defaultSender)) {
+            senders.value = [...entries, defaultSender].join('\n');
+          }
+        });
+        useDefault.hidden = true;
+        const senderHint = node('small');
+        senderBlock.append(senderLabel, useDefault, senderHint);
+        const receiver = node('input');
+        receiver.type = 'email';
+        receiver.required = true;
+        receiver.maxLength = 254;
+        const receiverLabel = node('label', 'Postmark inbound email address');
+        receiverLabel.append(receiver);
+        const issueType = node('select');
+        const typeLabel = node('label', 'Jira issue type');
+        typeLabel.append(issueType);
+        receiverBlock.append(receiverLabel, typeLabel, node('small', 'Use the inbound address shown in your Postmark message stream.'));
+        const save = node('button', 'Save intake setup and show webhook');
+        save.type = 'submit';
+        save.disabled = true;
+        const instructions = node('div');
+        const savedAddress = node('div');
+        function displayIntakeAddress(address) {
+          savedAddress.replaceChildren();
+          if (!address) return;
+          const value = node('input');
+          value.type = 'email';
+          value.readOnly = true;
+          value.value = address;
+          const label = node('label', 'Send email to this intake address');
+          label.append(value);
+          const copy = button('Copy intake address', async () => {
+            try {
+              await navigator.clipboard.writeText(address);
+              status.textContent = 'Intake address copied.';
+            } catch {
+              value.focus();
+              value.select();
+              status.textContent = 'Address selected. Copy it to your clipboard.';
+            }
+          });
+          savedAddress.append(label, copy,
+            node('p', 'Send a test email after the Postmark webhook is connected.'));
+        }
+        const routes = node('details');
+        routes.open = true;
+        routes.append(node('summary', 'Sender and receiver settings'), senderBlock, receiverBlock, save, instructions);
+        form.append(savedAddress, routes);
+        setup.append(form);
+        void invoke('getEmailIntakeSetup').then(result => {
+          issueType.append(...result.issueTypes.map(type => new Option(type.name, type.id)));
+          if (result.savedIssueType) issueType.value = result.savedIssueType;
+          defaultSender = result.defaultSender;
+          useDefault.hidden = !defaultSender;
+          if (defaultSender) {
+            senderHint.textContent = 'Use the email on your signed-in Atlassian account, or enter another address.';
+          } else {
+            senderHint.textContent = 'Your Atlassian email is unavailable. Enter the address you send from.';
+          }
+          if (!senders.value) senders.value = result.allowedSenders?.split(',').join('\n') || defaultSender || '';
+          if (!receiver.value) receiver.value = result.receiver ?? '';
+          displayIntakeAddress(result.receiver);
+          routes.open = !result.receiver;
+          save.disabled = !issueType.value;
+          status.textContent = result.configured && result.receiver ? 'Setup saved. Check for a Jira delivery receipt.' :
+            'Enter the sender and receiver addresses to set up intake.';
+        }).catch(() => { status.textContent = 'Intake setup unavailable. Check project administrator access.'; });
+        issueType.addEventListener('change', () => { save.disabled = !issueType.value; });
+        form.addEventListener('submit', async event => {
+          event.preventDefault();
+          save.disabled = true;
+          instructions.replaceChildren();
+          try {
+            const result = await invoke('saveEmailIntakeSetup', {issueTypeId: issueType.value, allowedSenders: senders.value, receiver: receiver.value});
+            displayIntakeAddress(receiver.value.trim().toLowerCase());
+            status.textContent = 'Setup saved. Connect the webhook in Postmark and send a test email.';
+            const url = new URL(result.url);
+            url.username = result.username;
+            url.password = result.secret;
+            const field = node('label', 'Postmark inbound webhook URL (includes a private password)');
+            const input = node('input');
+            input.type = 'password';
+            input.readOnly = true;
+            input.value = url.href;
+            field.append(input, button('Show webhook URL', event => {
+              input.type = input.type === 'password' ? 'text' : 'password';
+              event.currentTarget.textContent = input.type === 'password' ? 'Show webhook URL' : 'Hide webhook URL';
+            }));
+            instructions.append(node('p', 'Copy this URL into the inbound webhook field in Postmark. Then send a test email from an allowed address and check the Jira receipt.'), field);
+          } catch (error) { status.textContent = error.message || 'Could not save intake settings.'; }
+          finally { save.disabled = !issueType.value; }
+        });
         const verify=button('Check intake receipts',async()=>{
           verify.disabled=true;
-          try {const result=await invoke('getEmailRecovery');status.textContent=result.configured ? result.rows.length+' visible recovery records. Confirm successful delivery on its Jira issue.' : 'Project email intake setup required.';}
+          try {const result=await invoke('getEmailRecovery');status.textContent=result.configured ? result.rows.length + ' visible intake receipts. Open Email Intake Recovery to see the Jira issues.' : 'Project email intake setup required.';}
           catch {status.textContent='Receipts unavailable. Check project admin access.';}
           finally {verify.disabled=false;}
         });
@@ -531,7 +813,7 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
       grid.append(card);
     }
   }
-  for(const place of ['Today','Changes','Releases','Customers','Connections']){
+  for(const place of ['Today','Changes','Releases','Customers','Connections','Automation']){
     const tab=button(place,()=>choose(place));
     if(place==='Customers')tab.hidden=true;
     tabs.set(place,tab);nav.append(tab);
@@ -548,7 +830,7 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
   invoke('jiraCrm',{action:'overview'}).then(result=>syncCrm(result.enabled===true)).catch(()=>{});
   chooseArea('workspace');
   function openConnection(action,back) {
-    const target=action.target;
+    const target=action.target === 'Postmark email' ? 'Email to Jira ticket (Postmark)' : action.target;
     if (target==='cloud') chooseArea('cloud',{open:true,environment:action.environment});
     else if (target==='ai') chooseArea('ai');
     else if (target==='jira') {
