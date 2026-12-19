@@ -1,4 +1,5 @@
-import {reportButtons} from '../navigation/report-download.js';
+import { reportButtons, reportLines } from '../navigation/report-download.js';
+import { incidentProofStatus, proofStatus } from './proof-status.js';
 import {reportPresentation} from '../navigation/report-presentation.js';
 import { inlineConfirmation } from '../navigation/confirmation.js';
 
@@ -273,12 +274,19 @@ export function mountReleaseReadiness(anchor, invoke, router, openChecklist) {
   pack.readOnly = true;
   pack.setAttribute('aria-label', 'Release evidence pack JSON');
   panel.append(pack);
-  let packData;
-  const resetPack = reportButtons(panel,'ChangeLens release evidence',()=>packData,reportPresentation('workspace'));
+  let packData, packProof = proofStatus.unavailable;
+  const resetPack = reportButtons(panel, 'ChangeLens release evidence', () => packData, snapshot => {
+    const lines = reportLines('ChangeLens release evidence', snapshot);
+    lines.splice(1, 0, 'Current Jira issue incident proof · ' + packProof);
+    return reportPresentation('workspace', { lines });
+  });
   button(panel, 'Download my approval records', event => busy(event.currentTarget, status, async () => {
     packData = undefined;
     resetPack();
-    const data = await invoke('exportReleaseApprovals');
+    const [data, proof] = await Promise.all([
+      invoke('exportReleaseApprovals'), invoke('getChangeSummaryCriteria').catch(() => null)
+    ]);
+    packProof = incidentProofStatus(proof?.criteria, proof?.maxAgeHours);
     if (!data.rows.length) { status.textContent = 'No approval records found for your account on this issue.'; return; }
     packData = data;
     const json = JSON.stringify(data, null, 2);

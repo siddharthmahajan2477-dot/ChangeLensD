@@ -1,4 +1,5 @@
 import {loadChecklist,readVerdicts} from './release/read-verdicts.js';
+import {incidentProofStatus} from './release/proof-status.js';
 import {getReleaseReadiness} from './release/forge.js';
 import {loadWorkflow} from './config/workflow-forge.js';
 import {releaseBlockers, jiraBlockerSource} from './rovo/release-blockers.js';
@@ -47,6 +48,6 @@ export async function issueContext(payload, context = {}) {
     }))};
   } catch { deploymentEvidence = {status:'unavailable'}; }
   return { ...summary, criteriaStatus:verdicts?.status ?? 'unavailable', criteria:verdicts?.criteria ?? [],
-    deploymentEvidence, ...releaseBlockers(readiness, verdicts, issueSource) };
+    deploymentEvidence, proofStatus: incidentProofStatus(verdicts?.criteria, verdicts?.maxAgeHours), ...releaseBlockers(readiness, verdicts, issueSource) };
 }
 

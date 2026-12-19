@@ -730,3 +730,6 @@ main:has(.feature-workspace) {
   gap: var(--ds-space-150, 12px);
 }
 .cl-passport-comparison dd { margin: 0; overflow-wrap: anywhere; }
+
+.feature-workspace[data-home-area=landing]:not(.cld-enabled):not(:has(.workspace-preview:not([hidden]))) > :not(.workspace-hero):not(.cl-work-home),
+.feature-workspace[data-home-area=landing] > .cl-work-home > :not(.cl-home-areas) { display: none; }

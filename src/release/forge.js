@@ -307,7 +307,7 @@ export async function issueReleasePassport({ context, payload }, loadWorkflow, l
 export async function currentProofTarget(projectId, issueId) {
   const [policy, target] = await Promise.all([readPolicy(projectId), kvs.get(targetKey(issueId))]);
   if (!policy || policy.provider === 'github' || target?.projectId !== projectId || target.provider) return null;
-  return {target: validateReleaseTarget(target), repoUuid: policy.repoUuid, environment: policy.environment, signer: buildSigner(policy)};
+  return {target: validateReleaseTarget(target), repoUuid: policy.repoUuid, environment: policy.environment, signer: buildSigner(policy), maxAgeHours:policy.maxAgeHours};
 }
 
 export async function getReleaseReadiness({ context }, loadWorkflow, loadChecklist, options) {

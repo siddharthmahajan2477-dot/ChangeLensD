@@ -101,6 +101,9 @@ export function mountCloudConnections(host,invoke,onChanged,{open=false,environm
     const search = node('input');
     search.type='search';
     search.placeholder='Search providers';
+    const category = node('select');
+    for (const [value, label] of [['','All categories'],['application','Application hosting'],
+      ['cluster','Kubernetes and OpenShift'],['compute','Compute instances']]) category.add(new Option(label, value));
     const providerStep=node('fieldset');
     const workloadStep=node('fieldset');
     const verifyStep=node('fieldset');
@@ -118,7 +121,10 @@ export function mountCloudConnections(host,invoke,onChanged,{open=false,environm
       (index===0 ? search : index===1 ? environment : test).focus({preventScroll:true});
     }
     function filterProviders() {
-      provider.replaceChildren(...matchingCloudProviders(search.value).map(([id,entry])=>new Option(entry.label,id)));
+      const filtered = Boolean(search.value.trim() || category.value);
+      provider.hidden = nextProvider.hidden = !filtered;
+      provider.replaceChildren(...(filtered ? matchingCloudProviders(search.value,category.value) : [])
+        .map(([id,entry])=>new Option(entry.label,id)));
       if (providerId && [...provider.options].some(option=>option.value===providerId)) provider.value=providerId;
       else provider.selectedIndex=-1;
     }
@@ -180,7 +186,7 @@ export function mountCloudConnections(host,invoke,onChanged,{open=false,environm
         fields.append(label(labelText,field,example));
       }
     }
-    search.oninput=filterProviders;
+    search.oninput=category.onchange=filterProviders;
     editConnection=(name)=>{
       const saved=connections.find(connection=>connection.environment===name);
       if (!saved) return;
@@ -255,7 +261,9 @@ export function mountCloudConnections(host,invoke,onChanged,{open=false,environm
       else void send('save');
     };
     test.onclick = () => send('test');
-    providerStep.append(label('Find a provider',search),label('Provider',provider),nextProvider);
+    provider.setAttribute('aria-label', 'Provider');
+    providerStep.append(label('Find a provider',search),label('Category',category),
+      node('p','Connector listed; live verification status varies by provider.'),provider,nextProvider);
     workloadStep.append(label('Jira environment',environment,'Use the environment name in your Jira release policy.'),
       help,permissions,fields,changeProvider,nextWorkload);
     verifyStep.append(review,editWorkload,test,save);

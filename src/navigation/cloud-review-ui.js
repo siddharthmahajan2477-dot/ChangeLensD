@@ -1,3 +1,4 @@
+import { proofStatus } from '../release/proof-status.js';
 import { passportComparison } from '../release/cloud-verification.js';
 import { cloudReviewAction } from './home-next-action.js';
 import { mountCloudConnections } from './cloud-connections-ui.js';
@@ -14,7 +15,7 @@ function element(tag, text) {
 
 const pdfStyle=reportPresentation('cloud',{pdfOnly:true});
 
-export function mountCloudReview(host, invoke, { issueKey, active, cloudSetup, openReleaseReview }) {
+export function mountCloudReview(host, invoke, { issueKey, active, cloudSetup, openReleaseReview, connectionHost = host }) {
   const status = element('p');
   const recoveryAction=element('button');
   recoveryAction.type='button';
@@ -90,7 +91,7 @@ export function mountCloudReview(host, invoke, { issueKey, active, cloudSetup, o
   }));
   const resetDetail = reportButtons(detailReport, 'Cloud Detailed Report', () => detail, pdfStyle);
   host.append(next);
-  const setup=mountCloudConnections(host,invoke,() => { if (active() && !refresh.disabled) void load(false,''); },cloudSetup);
+  const setup=mountCloudConnections(connectionHost,invoke,() => { if (active() && !refresh.disabled) void load(false,''); },cloudSetup);
   host.append(refresh,label,feedback,verificationPanel,overview,history,recovery,rollback,reports);
   liveCheck.className='cl-next-primary';
   function setGraph() {
@@ -155,7 +156,10 @@ export function mountCloudReview(host, invoke, { issueKey, active, cloudSetup, o
       item.append(element('dt', label), element('dd', value));
       comparisonGrid.append(item);
     }
-    verificationPanel.append(element('h3', 'Release verification'), comparisonGrid, element('strong', passport.status));
+    const comparisonLabel = passport.status === 'Match' ? proofStatus.verified :
+      passport.status === 'Mismatch' || passport.status === 'Mixed running artifacts' ? proofStatus.blocked : proofStatus.unavailable;
+    verificationPanel.append(element('h3', 'Release verification'), comparisonGrid,
+      element('strong', comparisonLabel + ' · ' + passport.status));
     if (passport.reason) verificationPanel.append(element('p', passport.reason));
     const healthAction=element('button',health?.state==='unconfigured'?'Configure health check':'Check app health');
     healthAction.type='button';

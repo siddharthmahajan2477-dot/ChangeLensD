@@ -1,3 +1,5 @@
+import { proofStatus } from './proof-status.js';
+
 const suitePattern = /^cl-suite:([a-f0-9]{64})$/;
 
 export function criterionReceipt(check, checklist, release, history, { includeProof = false } = {}) {
@@ -32,10 +34,10 @@ export function criterionReceipt(check, checklist, release, history, { includePr
     return missing(history.partial ? 'No matching receipt in the available history.' : 'Import a signed incident run for this checklist and release target.', 'import');
   }
   const labels = {
-    'Candidate passed regression check': ['Verified', 'The reviewed assertion reproduced the original failure and passed on the fix and candidate.'],
+    'Candidate passed regression check': [proofStatus.verified, 'The reviewed assertion reproduced the original failure and passed on the fix and candidate.'],
     'Regression reproduced on candidate': ['Regression reproduced', 'The original failure occurred on the candidate. Review the failing assertion.']
   };
   const [verdict, reason] = labels[row.result] ?? ['Inconclusive', 'The controls or execution did not establish a reliable result.'];
-  const proof = includeProof ? { steps: row.steps, binding: row.binding, suite: row.suite } : undefined;
+  const proof = includeProof ? { steps: row.steps, binding: row.binding, suite: row.suite, ...(row.at ? { at:row.at } : {}) } : undefined;
   return { verdict, reason, source:row.source, commit:target.commit, ...(proof ? { proof } : {}) };
 }

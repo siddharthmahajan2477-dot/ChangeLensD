@@ -1,9 +1,12 @@
 import { cloudProviders } from '../release/cloud-connection.js';
 
-export function matchingCloudProviders(query) {
+export function matchingCloudProviders(query, category = '') {
   const words=String(query).trim().toLowerCase().split(/\s+/).filter(Boolean);
   return Object.entries(cloudProviders)
-    .filter(([id,{label}])=>words.every(word=>(id+' '+label).toLowerCase().includes(word)))
+    .filter(([id,{label,fields}])=>{
+      const group = fields.namespace ? 'cluster' : id.startsWith('native-') || id === 'openstack' ? 'compute' : 'application';
+      return (!category || category === group) && words.every(word=>(id+' '+label).toLowerCase().includes(word));
+    })
     .sort(([,left],[,right])=>left.label.localeCompare(right.label));
 }
 

@@ -1,3 +1,5 @@
+import { featureStatus } from '../config/feature-status.js';
+import { incidentProofStatus, proofStatus } from '../release/proof-status.js';
 import { mountDemoSample } from './demo-sample.js';
 import { mountConnectionStatus } from './connection-status.js';
 import { categories, featureCount, filterCatalog, panelGroups, searchWords, suggestCatalogQuery } from './catalog.js';
@@ -247,7 +249,12 @@ export function mountFeatureWorkspace({ main, surface, otherSurface, getContext,
   const layout = element('div', undefined, 'workspace-layout');
   layout.append(directory, preview);
   dashboard.append(hero, navigator, breadcrumbs, layout);
-  if (surface === 'project') mountDemoSample(document, hero);
+  if (surface === 'project' && featureStatus['sample-workspace'] !== 'internal') {
+    const example = element('details');
+    example.append(element('summary', 'Sample workspace'));
+    mountDemoSample(document, example);
+    hero.append(example);
+  }
   if (crm) dashboard.append(crm.panel);
   const walkthrough = element('details', undefined, 'workspace-all-tools');
   walkthrough.append(element('summary', 'Review a change'),
@@ -573,7 +580,7 @@ export function mountFeatureWorkspace({ main, surface, otherSurface, getContext,
     }
     let roadmapMatches = 0;
     if (query && !locationFilter.value) for (const [name, feature] of mapFeatures) {
-      if (featureCatalog.has(name) || name === 'Optional CRM' || !searchWords(search.value).every(word => name.toLowerCase().includes(word))) continue;
+      if (feature.status === 'internal' || featureCatalog.has(name) || name === 'Optional CRM' || !searchWords(search.value).every(word => name.toLowerCase().includes(word))) continue;
       entries.append(action(name + ' · ' + feature.status, () => diagramView.openByName(name), 'workspace-secondary workspace-crm-result'));
       roadmapMatches++;
     }
@@ -655,7 +662,15 @@ export function mountFeatureWorkspace({ main, surface, otherSurface, getContext,
   };
   if (invoke && surface === 'issue') {
     main.addEventListener('changelens:open-checklist', () => openHomeFeature('Saved Review Checklists'));
-    hero.append(action('Acceptance criteria and proof', () => openHomeFeature('Replay a resolved incident'), 'workspace-secondary'));
+    const badgeText = state => 'Proof ' + state.toLowerCase() +
+      (state === proofStatus.verified ? ' — known-bad failed · candidate passed' : '');
+    const proofBadge = action(badgeText(proofStatus.unavailable),
+      () => openHomeFeature('Replay a resolved incident'), 'workspace-secondary cl-proof-badge');
+    proofBadge.setAttribute('aria-live', 'polite');
+    hero.append(proofBadge);
+    void invoke('getChangeSummaryCriteria').then(data => {
+      proofBadge.textContent = badgeText(incidentProofStatus(data?.criteria, data?.maxAgeHours));
+    }).catch(() => {});
   }
   if (invoke) workHome = mountWorkHome({
     hero, surface, invoke,

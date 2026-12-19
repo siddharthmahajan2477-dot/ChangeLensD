@@ -1,3 +1,4 @@
+import { featureStatus } from '../config/feature-status.js';
 import { categories } from './catalog.js';
 import { workflowParts, sharedParts } from './connections.js';
 
@@ -15,8 +16,8 @@ const additions = {
 export const stickyFeature = 'Shared feature sticky notes';
 export const mapParts = [...workflowParts, ...sharedParts, 'crm'].map(id => {
   const group = categories.find(item => item.id === id) ?? { short: 'Customer relationships', features: [{ name: 'Optional CRM' }] };
-  const existing = group.features.map(feature => ({ ...feature, status: 'Available' }));
-  const extra = additions[id].map(name => ({ name, status: 'Available' }));
+  const existing = group.features.map(feature => ({ ...feature, status: featureStatus[feature.name] }));
+  const extra = additions[id].map(name => ({ name, status: featureStatus[name] }));
   return { id, title: group.short, features: [...existing, ...extra] };
 });
 export const mapFeatures = new Map(mapParts.flatMap(part => part.features.map(feature => [feature.name, { ...feature, part }])));

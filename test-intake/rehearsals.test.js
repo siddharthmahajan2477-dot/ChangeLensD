@@ -28,8 +28,8 @@ test('all five workflows are reachable and signed CI stages execute with real lo
    if(spec.id==='pair')assert.equal(result,'Combined change failed');
    if(spec.id==='incident')assert.equal(result,'Candidate passed regression check');
    rec.steps[0].result='untested';assert.equal(assessRun(feature,rec),'Inconclusive');
-   assert.equal(mapFeatures.get(feature).status,'Available');
+   assert.equal(mapFeatures.get(feature).status,feature === 'Replay a resolved incident' ? 'verified' : 'beta');
   }
-  assert.equal(mapFeatures.get(followupName).status,'Available');
+  assert.equal(mapFeatures.get(followupName).status,'beta');
  }finally{rmSync(dir,{recursive:true,force:true});}
 });

@@ -115,13 +115,14 @@ export function mountDiagram({ dashboard, hero, preview, crm, surface, invoke, g
     for(const [name,parts] of [['Change lifecycle',mapParts.slice(0,5)],['Shared tools',mapParts.slice(5)]]) {
       const lane=el('div',null,'cld-lane');
       for(const p of parts) {
-        const matches=p.features.filter(f=>[p.title,f.name,...(f.details||[]).map(d=>d.name)].some(v=>v.toLowerCase().includes(term)));
+        const matches=p.features.filter(f=>f.status !== 'internal' && [p.title,f.name,...(f.details||[]).map(d=>d.name)].some(v=>v.toLowerCase().includes(term)));
         if(!matches.length)continue;
         const group=el('section',null,'cld-group');group.dataset.category=p.id;
         const top=button(p.title,()=>{collapsed.has(p.id)?collapsed.delete(p.id):collapsed.add(p.id);paintMap();atlas.querySelector('[data-category="'+p.id+'"] button')?.focus();},'cld-part');
         top.prepend(diagramIcon(p.id));top.append(el('small',String(matches.length)));top.setAttribute('aria-expanded',String(!!term||!collapsed.has(p.id)));group.append(top);
         for(const f of matches) {
           const b=button(f.name,()=>open(f.name),'cld-leaf');b.dataset.name=f.name;b.dataset.status=f.status;b.title=f.status+' · '+f.name;b.setAttribute('aria-label',f.name+' · '+f.status);
+          b.append(el('small', f.status));
           addConnectionDot(b,f.name);
           if(!term&&collapsed.has(p.id))b.hidden=true;group.append(b);found++;
           if(term)for(const detail of f.details||[])if(detail.name.toLowerCase().includes(term))group.append(button(detail.name+' · '+detail.surface,()=>open(f.name,detail),'cld-sub'));
@@ -179,7 +180,7 @@ export function mountDiagram({ dashboard, hero, preview, crm, surface, invoke, g
     if(!active)extra.scrollIntoView({block:'center'});
   }
   function open(name,detail) {
-    const f=mapFeatures.get(name);if(!f)return;
+    const f=mapFeatures.get(name);if(!f || f.status === 'internal')return;
     if(selected!==stickyFeature && name===stickyFeature && mapFeatures.has(selected))draftTarget=selected;
     selected=name;extra.hidden=true;
     if(active) {

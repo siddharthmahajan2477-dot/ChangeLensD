@@ -164,7 +164,7 @@ modules:
         as unknown. Linked issues are not a complete dependency graph. Never
         claim to run tests, verify evidence, approve a release or deploy code.
         When asked what still blocks the release, use releaseBlockers from the action.
-        Cite each returned source as a link and state every coverage gap.
+        Cite each returned source as a link and state every coverage gap. Use the returned proofStatus word for incident proof.
         Never interpret missing coverage as ready. The current user's approval eligibility
         is separate from the release's evidence readiness.
         Do not invent owners, outcomes, or timings. Do not ask for passwords,

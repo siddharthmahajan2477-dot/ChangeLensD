@@ -39,10 +39,11 @@ export async function todayCriteria({context,payload}, loadChecklist) {
  const checklist = await loadChecklist(issue.key);
  if (checklist.status !== 'found') return {issueKey:issue.key,status:checklist.status,criteria:[]};
  const [release,history] = await Promise.all([currentProofTarget(project,issue.id),list('cl-rehearsal:'+issue.id+':incident:')]);
- const criteria = checklist.checks.map((check,index) => ({
-   name:check.name,...criterionReceipt({...check,id:String(index+1)},checklist,release,history)
- }));
- return {issueKey:issue.key,status:'found',commit:release?.target?.commit,runId:release?.target?.runId,criteria};
+ const criteria = checklist.checks.map((check,index) => {
+   const { proof, ...verdict } = criterionReceipt({...check,id:String(index+1)},checklist,release,history,{includeProof:true});
+   return { name:check.name, ...verdict, ...(proof?.at ? { proofAt:proof.at } : {}) };
+ });
+ return {issueKey:issue.key,status:'found',commit:release?.target?.commit,runId:release?.target?.runId,maxAgeHours:release?.maxAgeHours,criteria};
 }
 
 export async function rehearsal(request){

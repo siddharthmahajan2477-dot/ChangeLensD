@@ -96,6 +96,8 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
     areaButtons.forEach((control, id) => control.setAttribute('aria-pressed', String(id === area)));
     nav.hidden = reports.hidden = area !== 'workspace';
     onArea(area);
+    limits.hidden = area === 'landing';
+    if (area === 'landing') return;
     if (area === 'limits') {
       const heading = node('h2', 'What ChangeLens can and cannot do');
       heading.tabIndex = -1;
@@ -121,15 +123,23 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
       );
       body.replaceChildren(node('h2', 'Deployment & Recovery (Cloud)'));
       if (selected) body.append(node('p', 'Current issue · ' + selected));
-      body.append(checklist, status);
+      const cloudTools = node('details');
+      cloudTools.append(node('summary', 'Release and deployment tools'), checklist);
+      body.append(cloudTools, status);
       const version = generation;
-      if (surface === 'issue' || selected) mountCloudReview(body, invoke, {
-        issueKey: surface === 'project' ? selected : undefined, active: () => version === generation, cloudSetup,
-        openReleaseReview: () => openIssueFeature('Release Readiness Dashboard', status)
-      });
-      else {
-        mountCloudConnections(body,invoke,() => {},cloudSetup);
-        body.append(button('Choose a Jira issue in Today', () => { destination = 'Today'; chooseArea('workspace'); }));
+      if (surface === 'issue' || selected) {
+        const review = node('details');
+        const content = node('section');
+        review.append(node('summary', 'Deployment evidence and recovery'), content);
+        mountCloudReview(content, invoke, {
+          issueKey: surface === 'project' ? selected : undefined, active: () => version === generation,
+          cloudSetup: { open:true, ...cloudSetup }, connectionHost:body,
+          openReleaseReview: () => openIssueFeature('Release Readiness Dashboard', status)
+        });
+        body.append(review);
+      } else {
+        mountCloudConnections(body,invoke,() => {},{ open:true, ...cloudSetup });
+        checklist.append(button('Choose a Jira issue in Today', () => { destination = 'Today'; chooseArea('workspace'); }));
       }
       return;
     }
@@ -159,6 +169,7 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
     body.replaceChildren(button('Back',back),node('h2',group.title));
     if (issueKey) body.append(node('p',issueKey));
     for (const feature of group.features) {
+      if (mapFeatures.get(feature)?.status === 'internal') continue;
       body.append(button(feature,async()=>{
         try {
           if(surface==='project' && issueKey && mapFeatures.get(feature)?.issue) await openIssue(issueKey,feature);
@@ -481,7 +492,8 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
       panel.append(node('h3', 'Import one Gmail message'), connect, status, form);
       grid.append(panel);
     }
-    for(const [name,,,field] of integrations) {
+    for(const [name,,feature,field] of integrations) {
+      if (mapFeatures.get(feature)?.status === 'internal') continue;
       const card=node('article'), status=node('p',field ? (state ? (state[field] ? 'Configured' : 'Setup required') : 'Settings unavailable') : 'Verification pending');
       status.setAttribute('role','status');
       const fix=node('div');
@@ -828,7 +840,7 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
     if(!enabled && destination==='Customers')choose('Today');
   };
   invoke('jiraCrm',{action:'overview'}).then(result=>syncCrm(result.enabled===true)).catch(()=>{});
-  chooseArea('workspace');
+  chooseArea(surface === 'project' ? 'landing' : 'workspace');
   function openConnection(action,back) {
     const target=action.target === 'Postmark email' ? 'Email to Jira ticket (Postmark)' : action.target;
     if (target==='cloud') chooseArea('cloud',{open:true,environment:action.environment});

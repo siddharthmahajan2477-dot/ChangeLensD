@@ -1,3 +1,4 @@
+import { incidentProofStatus, proofStatus } from '../release/proof-status.js';
 import { criterionReceipt } from '../release/criterion-receipt.js';
 import {rehearsals,followupName} from '../release/rehearsals.js';
 export function mountRehearsal(host,name,invoke,openFeature){
@@ -45,7 +46,13 @@ export function mountRehearsal(host,name,invoke,openFeature){
      checklist.checks.forEach((check, index) => {
        const receipt = criterionReceipt({...check, id:String(index + 1)}, checklist, release, history, { includeProof: true });
        const card = el('article');
-       card.append(el('h4', check.name), el('strong', receipt.verdict), el('p', receipt.reason));
+       const state = incidentProofStatus([receipt], release.maxAgeHours);
+       card.append(el('h4', check.name), el('strong', state));
+       card.append(el('p', state === proofStatus.verified
+         ? 'This test failed on the bug, passed on the fix, and passed on the candidate.'
+         : receipt.proof && state === proofStatus.unavailable
+           ? 'Current proof is unavailable. Check the stored run timestamp and project evidence age window.'
+           : receipt.reason));
        if (receipt.verdict === 'No test linked' || receipt.verdict === 'Result not received') {
          const recovery = receipt.recovery;
          const fix = el('button', recovery === 'import' ? 'Open signed report import' :

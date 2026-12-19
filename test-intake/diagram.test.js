@@ -11,8 +11,8 @@ test('expanded map preserves the complete catalog, actions and the separate CRM 
     assert.equal(mapFeatures.get(feature.name).details,feature.details);
   }
   assert.equal(mapFeatures.get('Optional CRM').part.id,'crm');
-  assert.equal(mapFeatures.get('Forge LLM release brief').status,'Available');
-  assert.equal(mapFeatures.get(stickyFeature).status,'Available');
+  assert.equal(mapFeatures.get('Forge LLM release brief').status,'internal');
+  assert.equal(mapFeatures.get(stickyFeature).status,'beta');
 });
 test('shared note retains its target, source attribution and multiline text',()=>{
   const {body}=stickyBody('Consumer Readiness','Line one\n\n<sample>');
