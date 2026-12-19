@@ -22,4 +22,6 @@ test('sample opens without context and removal clears all rendered fixture recor
   assert.equal(content.hidden, true);
   assert.deepEqual(content.children, []);
   assert.equal(open.focused, true);
+  assert.equal(open.hidden, false);
+  assert.deepEqual(host.children[0].children, [open, content]);
 });

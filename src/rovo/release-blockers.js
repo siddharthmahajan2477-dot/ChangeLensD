@@ -1,3 +1,5 @@
+import { currentCriterion, proofStatus } from '../release/proof-status.js';
+
 function httpsSource(value) {
   try {
     const url = new URL(value);
@@ -51,8 +53,9 @@ export function releaseBlockers(view, verdicts, issueSource) {
     if (view.target && (!view.ci || !view.checks || !view.consumers)) coverageGaps.push('Some release evidence was not returned.');
   }
   if (!verdicts || !['found','none'].includes(verdicts.status)) coverageGaps.push('Acceptance-criterion coverage unavailable.');
-  for (const criterion of verdicts?.criteria ?? []) {
-    if (criterion.verdict === 'Verified') continue;
+  for (const row of verdicts?.criteria ?? []) {
+    const criterion = currentCriterion(row, verdicts.maxAgeHours);
+    if (criterion.verdict === proofStatus.verified) continue;
     const source = httpsSource(criterion.source);
     const authorizedRun = view?.provider === 'bitbucket' && source?.hostname === 'bitbucket.org' &&
       source.href === view.ci?.link;

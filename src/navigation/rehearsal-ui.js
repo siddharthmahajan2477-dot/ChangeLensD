@@ -1,5 +1,5 @@
 import { setDisplayText, checkTitle, readableTimes } from './display-values.js';
-import { incidentProofStatus, proofStatus } from '../release/proof-status.js';
+import { incidentProofLabel, incidentProofStatus, proofStatus } from '../release/proof-status.js';
 import { criterionReceipt } from '../release/criterion-receipt.js';
 import {rehearsals,followupName} from '../release/rehearsals.js';
 export function mountRehearsal(host,name,invoke,openFeature){
@@ -48,7 +48,8 @@ export function mountRehearsal(host,name,invoke,openFeature){
        const receipt = criterionReceipt({...check, id:String(index + 1)}, checklist, release, history, { includeProof: true });
        const card = el('article');
        const state = incidentProofStatus([receipt], release.maxAgeHours);
-       card.append(el('h4', checkTitle(check.name)), el('strong', state));
+       card.append(el('h4', checkTitle(check.name)),
+         el('strong', incidentProofLabel([{ ...receipt, name: check.name }], release.maxAgeHours, checkTitle)));
        card.append(el('p', state === proofStatus.verified
          ? 'This test failed on the bug, passed on the fix, and passed on the candidate.'
          : receipt.proof && state === proofStatus.unavailable

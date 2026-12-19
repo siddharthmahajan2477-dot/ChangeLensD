@@ -41,7 +41,7 @@ const fields = Object.fromEntries(Object.entries({
  saveAppSailRunBinding:['environment','publicKey'],getCloudConnections:[],manageCloudConnection:['action','provider','environment','config','expectedVersion'],
  saveCloudHealth:['environment','endpoint'],getCloudReview:['issueKey','environment','live','health'],
  requestCloudRollback:['issueKey','environment','receipt'],approveCloudRollback:['issueKey','environment','requestId'],cancelCloudRollback:['issueKey','environment','requestId'],recordCloudReview:['issueKey','environment','receipt','digest','revision'],
- getReleaseReadiness:[],getReleaseOutcomes:[],getArgoConnectionSetup:[],explainRelease:[],getIssueDuplicateReview:[],getEmailRecovery:[],listGmailMessages:[],createIssueFromGmail:['messageId','issueTypeId'],getEmailIntakeSetup:[],saveEmailIntakeSetup:['issueTypeId','allowedSenders','receiver'],
+ recordEvidenceReviewStart:[],getDeployProvenance:[],getReleaseReadiness:[],getReleaseOutcomes:[],getArgoConnectionSetup:[],explainRelease:[],getIssueDuplicateReview:[],getEmailRecovery:[],listGmailMessages:[],createIssueFromGmail:['messageId','issueTypeId'],getEmailIntakeSetup:[],saveEmailIntakeSetup:['issueTypeId','allowedSenders','receiver'],
  getOperationalTrends:[],emailThreadStatus:[],exportReleaseApprovals:[],
  getDiagramActivity:['issueKey'],saveDiagramSticky:['target','content','issueKey'],
  getSubtaskFields:['issueType'],getFields:['issueType'],searchAssignees:['query'],

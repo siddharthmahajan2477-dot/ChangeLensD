@@ -1,3 +1,4 @@
+import { evidenceDeadline } from './verdict.js';
 const slug = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
 const positiveId = /^[1-9]\d{0,15}$/;
 const githubRepo = /^(?!\.{1,2}$)[a-zA-Z0-9_.-]{1,100}$/;
@@ -120,7 +121,7 @@ export function assessPipeline({ policy, target, branch, run, step, report, now 
   }
   const at = Date.parse(step?.completed_on);
   if (!Number.isFinite(at) || !Number.isFinite(now) || at > now) add('The test completion time is unavailable or invalid.');
-  else if (now - at > policy.maxAgeHours * 3600000) add('The test evidence has expired.', true);
+  else if (now > evidenceDeadline(at, policy.maxAgeHours)) add('The test evidence has expired.', true);
   const counts = { total: report?.number_of_test_cases, failed: report?.number_of_failed_test_cases,
     passed: report?.number_of_successful_test_cases };
   const validCounts = Object.values(counts).every(value => Number.isSafeInteger(value) && value >= 0) &&
@@ -136,20 +137,16 @@ export function assessPipeline({ policy, target, branch, run, step, report, now 
     buildNumber: Number.isSafeInteger(run?.build_number) && run.build_number > 0 ? run.build_number : null };
 }
 
-export function approvalDenial({ actor, targetAuthor, ownership }) {
-  if (actor && ownership?.acknowledged?.includes(actor)) return 'You acknowledged ownership of this change.';
-  if (actor && actor === targetAuthor) return 'You saved the release target for this candidate.';
-  if (ownership?.available === false) return 'Could not verify ownership acknowledgement history. Refresh the review before approving.';
-  if (actor && !ownership?.acknowledged?.length && ownership?.assignee === actor) return 'You are recorded as the owner of this change.';
-  return null;
-}
-
-export function canApproveRelease(review) {
-  const { state, priorApproval, approvers, actor } = review;
-  return state === 'ready' && !priorApproval && Boolean(actor) && approvers.includes(actor) && !approvalDenial(review);
-}
+export { approvalDenial, canApproveRelease, resolveApprovalEligibility } from './verdict.js';
 
 export async function submitSnapshotApproval(review, expectedDigest, writeApproval) {
+  if (review.status && review.status !== 'ready') {
+    return { status: 'denied', code: 'NOT_READY', blockers: review.approvalBlockers ?? (review.reasons ?? []).map(message => ({ code: 'release-context', checkId: null, message })),
+      reason: 'Readiness or approvals changed. Load a fresh review.' };
+  }
+  if (review.approvalEligibility?.eligible === false) {
+    return { status: 'denied', code: 'NOT_ELIGIBLE', reason: review.approvalEligibility.reason };
+  }
   if (review.approvalDenial) return { status: 'denied', reason: review.approvalDenial };
   if (!review.canApprove || !review.digest || review.digest !== expectedDigest) {
     return { status: 'denied', reason: 'Readiness or approvals changed. Load a fresh review.' };

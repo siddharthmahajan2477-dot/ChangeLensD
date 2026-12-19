@@ -1,6 +1,6 @@
 // Existing feature names are the catalogue IDs. Verified refers to recorded earlier live evidence.
 export const featureStatus = Object.freeze({
-  "Jira Change Reporting": "verified",
+  "Jira Change Reporting": "beta",
   "Automatic Jira Intake": "beta",
   "Postmark Email Intake": "beta",
   "Mailbox Gateway Verification": "beta",
@@ -15,10 +15,10 @@ export const featureStatus = Object.freeze({
   "Jira Change Timeline": "beta",
   "Jira Attachment and External Link Viewer": "beta",
   "Project Checklist Templates": "beta",
-  "Saved Review Checklists": "beta",
+  "Saved Review Checklists": "verified",
   "Team-Reported Test Evidence": "beta",
   "Evidence Freshness Checks": "beta",
-  "Bitbucket Pipelines Test Evidence": "beta",
+  "Bitbucket Pipelines Test Evidence": "verified",
   "Direct and Transitive npm Dependency Scanning": "beta",
   "Consumer Impact Mapping": "beta",
   "Consumer Readiness": "beta",
@@ -39,7 +39,7 @@ export const featureStatus = Object.freeze({
   "One-Time Encrypted Private Notes": "beta",
   "Private Note Expiry, Revocation, and Access History": "beta",
   "Guided Release Readiness Setup": "beta",
-  "Release Readiness Dashboard": "beta",
+  "Release Readiness Dashboard": "verified",
   "Release Approver Controls": "beta",
   "Release Approval Snapshots": "beta",
   "Release Evidence Pack Export": "beta",
@@ -68,5 +68,22 @@ export const featureStatus = Object.freeze({
   "Shared feature sticky notes": "beta",
   "Customer promise follow-up and outcome": "beta",
   "Optional CRM": "beta",
+  "Today": "beta",
+  "Changes": "beta",
+  "Deployment & Recovery (Cloud)": "verified",
+  "AI Connections": "beta",
   "sample-workspace": "beta"
 });
+
+const featured = new Set([
+  'Automatic Jira Intake', 'Today', 'Changes', 'Saved Review Checklists',
+  'Bitbucket Pipelines Test Evidence', 'Replay a resolved incident',
+  'Release Readiness Dashboard', 'Release Approval Snapshots',
+  'Deployment & Recovery (Cloud)', 'AI Connections'
+]);
+
+export function featuredStatus(name) {
+  return featured.has(name) ? featureStatus[name] : null;
+}
+
+export const featureStatusLabels = Object.freeze({ verified: 'Verified', beta: 'Beta', internal: 'Internal' });

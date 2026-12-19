@@ -203,6 +203,11 @@ export function mountReleaseReadiness(anchor, invoke, router, openChecklist) {
   targetForm.append(save);
   panel.append(status, resultPanel, targetForm);
   let last;
+  button(panel, 'Start evidence review', event => busy(event.currentTarget, status, async () => {
+    if (event.isTrusted !== true) return;
+    await invoke('recordEvidenceReviewStart');
+    status.textContent = 'Evidence review start recorded for the saved candidate.';
+  }));
   const refresh = button(panel, 'Load release readiness', event => busy(event.currentTarget, status, async () => {
     last = null;
     confirmApproval.reset();
@@ -325,7 +330,9 @@ export function mountReleaseReadiness(anchor, invoke, router, openChecklist) {
     print.hidden = false;
     approve.hidden = !view.canApprove;
     issuePassport.hidden = !view.canIssuePassport;
-    status.textContent = 'Release status: ' + view.status + '.';
+    status.textContent = view.status === 'blocked'
+      ? 'Release blocked — ' + (view.approvalBlockers?.length ?? view.checks?.reasons?.length ?? 0) + ' checks still outstanding'
+      : 'Release status: ' + view.status + '.';
     if (view.approvalDenial) resultPanel.append(node('p', view.approvalDenial));
     if (view.target) resultPanel.append(node('p', `Commit ${view.target.commit} · Environment ${view.environment} · Owner ${view.owner ?? 'unassigned'}`));
     if (view.policyVersion) resultPanel.append(node('p', `Policy ${view.policyVersion.slice(0, 12)}`));

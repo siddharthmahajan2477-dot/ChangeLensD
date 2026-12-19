@@ -61,3 +61,23 @@ No deploy or live Jira verification was performed. Live acceptance remains pendi
 ### Final push recheck
 
 The final approval write now rechecks the saved candidate and Jira ownership and shares an issue-scoped storage lease with acknowledgement writes. A regression test exercises a competing acknowledgement and verifies that its historical record is resolved after reassignment. The AI blocker action remains read-only, uses the caller's Jira permissions, and does not register review watches. Local build and syntax checks passed and the full suite passed 301 tests. No push, deploy or live Jira verification was performed.
+
+## Final demo verification (2026-12-19 09:58:25 UTC)
+
+- Deployment: NOT LOGGED IN. Forge deploy and installation upgrade were skipped. The installed development version number was unavailable. Live checks used the existing development installation.
+- Project checklist configuration: saved one required check, Checkout records exactly one charge. The existing three-check issue snapshot and bound evidence were preserved. Its checkout and rollback rows still have pending checklist results, and release readiness is blocked.
+- Live verified on CLTEST-7: evidence age limit of 168 hours, verified incident proof badge, readable task timestamp, cleaned check titles, Complete/Incomplete task cards without checkboxes, and removal of all visible sample fixtures. The sample renders in the browser without persisting fixture records.
+- The live Diagram displayed 2 Verified and 65 Beta entries. Internal entries were hidden. Jira Change Reporting had a Verified label without a completed report submission verified in this pass. Its Beta correction is present locally.
+- The approval action was absent. The screen displayed "You saved the release target for this candidate." No approval was submitted. No separate eligible account was available.
+- Implemented, live pending: updated feature chips and Start evidence review. The control was absent from the installed build and no event was written.
+- Pending: development deployment and version confirmation, a fresh signed replay if a new single-check issue snapshot is saved, and second-account approval verification.
+- Local suite: 304 passed, 0 failed.
+
+## Verdict consolidation
+
+- Phase 0 inventoried incident receipts, proof, aggregate readiness, approval eligibility and recorded approval state.
+- Phase 1 routes incident proof and aggregate readiness through the same evaluator while preserving their separate meanings. Imported incident receipts include a versioned binding. Legacy receipts remain readable without an in-place update.
+- Phase 2 shares the read-time evidence deadline across the incident, release CI and signed evidence paths. Incident receipts at the freshness boundary return EVIDENCE_AGED.
+- Phase 3 separates readiness blockers from role exclusions in the approval flow. The server resolves eligibility and rechecks it before writing under the existing ownership lock.
+- Phase 4 stores the Forge runtime version and environment on the first workspace request for a version. A deployment timestamp is available only when CL_DEPLOY_PROVENANCE contains a matching confirmed deployment record with version and at fields. The capability screen exposes the stored record under Deployment diagnostics.
+- Phase 5 records local verification. No deploy or live Jira verification was performed. Installed provenance and the approval flow still need a live run.

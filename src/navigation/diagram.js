@@ -42,7 +42,16 @@ export function mountDiagram({ dashboard, hero, preview, crm, surface, invoke, g
   const fit=button('Fit',()=>{atlas.style.zoom='1';atlas.style.zoom=String(Math.min(1,root.clientWidth/Math.max(1,atlas.scrollWidth)));root.scrollTo(0,0);});
   function scale(delta){atlas.style.zoom=String(Math.min(1.4,Math.max(0.7,Math.round(((parseFloat(atlas.style.zoom)||1)+delta)*10)/10)));}
   const zoom=el('div',null,'cld-tabs');zoom.append(button('−',()=>scale(-.1)),fit,button('+',()=>scale(.1)));
-  head.append(title,count,query,zoom);root.append(head,atlas,focus);dashboard.append(root);
+  let showAll = false;
+  const toggleMap = button('Show all features', () => {
+    showAll = !showAll;
+    toggleMap.textContent = showAll ? 'Show release path' : 'Show all features';
+    toggleMap.setAttribute('aria-expanded', String(showAll));
+    paintMap();
+  });
+  toggleMap.setAttribute('aria-expanded', 'false');
+  query.hidden = true;
+  head.append(title, toggleMap, count, query, zoom);root.append(head,atlas,focus);dashboard.append(root);
   const extra=el('div',null,'cld-extra'); dashboard.append(extra); extra.hidden=true;
   const issueRequests = createRequestClient(invoke);
   let active=false, selected='', issueKey='', busy=false, version=0, pageData=null, loadError='', draftTarget='', editorOpen=false;
@@ -111,6 +120,18 @@ export function mountDiagram({ dashboard, hero, preview, crm, surface, invoke, g
   function paintMap() {
     const term=query.value.trim().toLowerCase();
     atlas.replaceChildren();
+    query.hidden = count.hidden = !showAll;
+    if (!showAll) {
+      const path = el('div', null, 'cld-lane');
+      for (const [label, name] of [
+        ['Intake', 'Jira Change Reporting'],
+        ['Evidence', 'Replay a resolved incident'],
+        ['Approval', 'Release Approval Snapshots'],
+        ['Cloud', 'Environment and deployed-build lookup']
+      ]) path.append(button(label, () => open(name), 'cld-step'));
+      atlas.append(path);
+      return;
+    }
     let found=0;
     for(const [name,parts] of [['Change lifecycle',mapParts.slice(0,5)],['Shared tools',mapParts.slice(5)]]) {
       const lane=el('div',null,'cld-lane');

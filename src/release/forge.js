@@ -1,10 +1,11 @@
+import { computeVerdict, currentRecordedApproval, evidenceDeadline, recordedApprovalStatus } from './verdict.js';
 import { currentOwnerAccountId, releaseOwnership, withOwnershipLock } from '../actions/acknowledgement.js';
 import {editSnapshot} from '../backend/edit-catalog.js';
 import { createHash, randomUUID } from 'node:crypto';
 import api, { getAppContext, route } from '@forge/api';
 import {evidenceGenerations} from './review-events.js';
 import { kvs, WhereConditions } from '@forge/kvs';
-import { approvalDenial, assessPipeline, bitbucketReportRecovery, submitSnapshotApproval, canApproveRelease, canonicalUuid, validateReleasePolicy, validateReleaseTarget } from './policy.js';
+import { approvalDenial, resolveApprovalEligibility, assessPipeline, bitbucketReportRecovery, submitSnapshotApproval, canApproveRelease, canonicalUuid, validateReleasePolicy, validateReleaseTarget } from './policy.js';
 import { checkGitHubConnection, githubClient, githubCredential, githubFetch, githubRepositoryPath, readGitHubEvidence } from './github.js';
 import { bindGitHubApp } from './github-app.js';
 import { validateChecklist } from '../evidence/readiness.js';
@@ -252,7 +253,17 @@ async function evaluate(ctx, loadChecklist, { readOnly = false } = {}) {
   const reasons = ctx.assignee || ownership.acknowledged?.length ? [] : ['Assign a release owner in Jira before approval.'];
   const states = [ci.status, checks.status, consumers.status, ...(reasons.length ? ['unknown'] : []),
     ...(pact.mode === 'required' ? [pact.status] : []), ...(ctx.policy.passportEnabled ? [artifact.status] : [])];
-  const status = states.includes('blocked') ? 'blocked' : states.includes('unknown') ? 'unknown' : 'ready';
+  const approvalBlockers = [
+    ...reasons.map(message => ({ code: 'release-context', checkId: null, message })),
+    ...[['ci', ci], ['checklist', checks], ['consumers', consumers],
+      ...(pact.mode === 'required' ? [['compatibility', pact]] : []),
+      ...(ctx.policy.passportEnabled ? [['artifact', artifact]] : [])
+    ].flatMap(([area, item]) => item.status === 'ready' ? [] :
+      (item.reasons?.length ? item.reasons : [item.reason ?? item.message ?? area + ' evidence unavailable'])
+        .map(reason => typeof reason === 'string' ? { code: area, checkId: null, message: reason } :
+          { code: reason.code, checkId: reason.checkId ?? null, message: reason.name ?? reason.code }))
+  ];
+  const status = computeVerdict({ releaseStates: states, blockers: approvalBlockers }, ctx.policy).readiness;
   const policyVersion = fingerprint({ policy: ctx.policy, approvers: [...ctx.approvers].sort(), required });
   const snapshot = { issueKey: ctx.issue.key, projectId: ctx.projectId, target: data, targetRevision: target.revision,
     ownerAccountId: ctx.assignee,
@@ -261,20 +272,19 @@ async function evaluate(ctx, loadChecklist, { readOnly = false } = {}) {
   if(changes.length)snapshot.jiraEvidenceChanges=changes;
   const digest = fingerprint(snapshot);
   const storedApproval = await kvs.get(approvalPrefix(ctx.issueId) + digest);
-  const approval = storedApproval?.snapshot && fingerprint(storedApproval.snapshot) === digest &&
-    ctx.approvers.includes(storedApproval.actor) &&
-    !approvalDenial({ actor: storedApproval.actor, targetAuthor: target.author, ownership }) &&
-    Number.isFinite(Date.parse(storedApproval.at)) ? storedApproval : null;
+  const approval = currentRecordedApproval({ storedApproval, digest, fingerprint,
+    approvers: ctx.approvers, targetAuthor: target.author, ownership });
   const history = storedApproval ? null : await kvs.query().where('key', WhereConditions.beginsWith(approvalPrefix(ctx.issueId))).limit(5).getMany()
     .catch(() => null);
   const approvalGate = { state: status, priorApproval: storedApproval, approvers: ctx.approvers, actor: ctx.user, targetAuthor: target.author, ownership };
   const previousApproval = history?.results.some(item => item.value?.snapshot?.projectId === ctx.projectId);
-  const approvalStatus = approval ? 'current' : storedApproval ? 'unverifiable' :
-    previousApproval ? 'superseded' : history && !history.nextCursor ? 'missing' : 'unverifiable';
+  const approvalStatus = recordedApprovalStatus({ approval, storedApproval, previousApproval, history });
   return { status, canEdit, target: { ...data, artifact: target.artifact ?? '' }, environment: ctx.policy.environment, owner: ctx.owner, policyVersion,
     passportEnabled: ctx.policy.passportEnabled, artifact, digest, reasons, ci, checks, consumers, pact: pactView,
     canApprove: canApproveRelease(approvalGate),
-    approvalDenial: approvalDenial(approvalGate),
+    approvalEligibility: resolveApprovalEligibility(approvalGate),
+    approvalBlockers,
+    approvalDenial: status === 'ready' ? approvalDenial(approvalGate) : null,
     approval: approval ? { at: approval.at, actor: approval.actor } : null,
     canIssuePassport: status === 'ready' && artifact.status === 'ready' && approval?.actor === ctx.user && ctx.approvers.includes(ctx.user),
     approvalStatus, priorApproval: Boolean(previousApproval), snapshot };
@@ -295,8 +305,8 @@ export async function issueReleasePassport({ context, payload }, loadWorkflow, l
     throw new Error('The release passport signing keys are not configured or do not match.');
   }
   const now = Date.now();
-  const expiry = Math.min(now + 10 * 60000, Date.parse(result.artifact.builtAt) + ctx.policy.maxAgeHours * 3600000,
-    Date.parse(result.ci.completedAt) + ctx.policy.maxAgeHours * 3600000);
+  const expiry = Math.min(now + 10 * 60000, evidenceDeadline(Date.parse(result.artifact.builtAt), ctx.policy.maxAgeHours),
+    evidenceDeadline(Date.parse(result.ci.completedAt), ctx.policy.maxAgeHours));
   if (!Number.isFinite(expiry) || expiry <= now) throw new Error('Build or CI evidence has expired. Refresh the release evidence.');
   const expiresAt = new Date(expiry).toISOString();
   const passport = signEvidence({ kind: 'passport', subject: result.artifact.subject, approval: result.digest,
@@ -310,6 +320,24 @@ export async function currentProofTarget(projectId, issueId) {
   return {target: validateReleaseTarget(target), repoUuid: policy.repoUuid, environment: policy.environment, signer: buildSigner(policy), maxAgeHours:policy.maxAgeHours};
 }
 
+export async function recordEvidenceReviewStart({ context }, loadWorkflow) {
+  const ctx = await releaseContext(context, loadWorkflow);
+  const target = await kvs.get(targetKey(ctx.issueId));
+  if (target?.projectId !== ctx.projectId || !target.revision || !/^[a-f0-9]{40}$/.test(target.commit ?? '')) {
+    throw new Error('Save a release target before starting an evidence review.');
+  }
+  const key = 'cl-evidence-review-start:' + ctx.issueId + ':' + target.revision;
+  const event = { issueKey: ctx.issue.key, candidate: target.commit, at: new Date().toISOString() };
+  try {
+    await kvs.set(key, event, { keyPolicy: 'FAIL_IF_EXISTS' });
+    return event;
+  } catch (error) {
+    const existing = await kvs.get(key);
+    if (!existing) throw error;
+    return existing;
+  }
+}
+
 export async function getReleaseReadiness({ context }, loadWorkflow, loadChecklist, options) {
   const ctx = await releaseContext(context, loadWorkflow);
   const result = await evaluate(ctx, loadChecklist, options);
@@ -318,8 +346,7 @@ export async function getReleaseReadiness({ context }, loadWorkflow, loadCheckli
 }
 export async function approveReleaseSnapshot({ context, payload }, loadWorkflow, loadChecklist) {
   const ctx = await releaseContext(context, loadWorkflow);
-  if (!ctx.approvers.includes(ctx.user)) throw new Error('Only a configured release approver can approve.');
-  const result = await evaluate(ctx, loadChecklist);
+  const result = await evaluate(ctx, loadChecklist, { readOnly: true });
   return submitSnapshotApproval(result, payload?.digest, () => withOwnershipLock(ctx.issueId, async () => {
     // CI reads may outlast an acknowledgement in another tab. Recheck while
     // acknowledgement writes for this issue are serialized.
@@ -330,8 +357,8 @@ export async function approveReleaseSnapshot({ context, payload }, loadWorkflow,
       return { status: 'denied', reason: 'The release target changed. Load a fresh review.' };
     }
     const ownership = await releaseOwnership(ctx.issueId, assignee, ctx.user);
-    const reason = approvalDenial({ actor: ctx.user, targetAuthor: target.author, ownership });
-    if (reason) return { status: 'denied', reason };
+    const eligibility = resolveApprovalEligibility({ actor: ctx.user, targetAuthor: target.author, ownership, approvers: ctx.approvers });
+    if (!eligibility.eligible) return { status: 'denied', code: 'NOT_ELIGIBLE', reason: eligibility.reason };
     if (assignee !== result.snapshot.ownerAccountId) {
       return { status: 'denied', reason: 'The Jira assignee changed. Load a fresh review.' };
     }

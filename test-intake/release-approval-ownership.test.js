@@ -82,3 +82,12 @@ test('a Jira ownership acknowledgement waits when the final approval owns the is
     delete globalThis[state];
   }
 });
+test('a blocked release returns blockers first and never writes even when account is excluded', async () => {
+  const blockers = [{ code: 'check-pending', checkId: '1', message: 'Check pending' }];
+  const result = await submitSnapshotApproval({
+    status:'blocked', approvalBlockers:blockers,
+    approvalEligibility:{ eligible:false, reason: reasons.author }
+  }, 'digest', () => assert.fail('Unexpected approval write'));
+  assert.equal(result.code, 'NOT_READY');
+  assert.deepEqual(result.blockers, blockers);
+});

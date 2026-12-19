@@ -733,3 +733,29 @@ main:has(.feature-workspace) {
 
 .feature-workspace[data-home-area=landing]:not(.cld-enabled):not(:has(.workspace-preview:not([hidden]))) > :not(.workspace-hero):not(.cl-work-home),
 .feature-workspace[data-home-area=landing] > .cl-work-home > :not(.cl-home-areas) { display: none; }
+
+.cl-feature-status {
+  display: inline-block;
+  width: fit-content;
+  margin-inline-start: var(--ds-space-050, 4px);
+  padding-inline: var(--ds-space-075, 6px);
+  border-radius: 4px;
+  background: var(--ds-background-neutral, #091e4224);
+  color: var(--ds-text, inherit);
+}
+.cl-feature-status.verified {
+  background: var(--ds-background-success, #dcfff1);
+  color: var(--ds-text-success, #216e4e);
+}
+
+.feature-workspace[data-home-area=landing] > .cl-work-home > .cl-quickstart { display: block; }
+.cl-quickstart > summary {
+  width: fit-content;
+  padding: var(--ds-space-100, 8px) var(--ds-space-150, 12px);
+  border-radius: 4px;
+  background: var(--ds-background-brand-bold, #0c66e4);
+  color: var(--ds-text-inverse, #fff);
+  font-weight: 600;
+  cursor: pointer;
+}
+.cl-quickstart li { margin-block: var(--ds-space-050, 4px); }

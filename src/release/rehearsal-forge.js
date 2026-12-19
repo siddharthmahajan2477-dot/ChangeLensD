@@ -75,8 +75,19 @@ export async function rehearsal(request){
    value.binding = {snapshotId, checkId, runId};
    value.repoUuid = record.repoUuid;
    value.signer = hash(policy.buildKey);
+   value.evidenceBinding = {
+     issueKey: issue.key, candidateSha: record.steps?.[2]?.commits?.[0] ?? null,
+     checklistSnapshotId: snapshotId, criterionId: checkId, suiteDigest: record.suite, runId,
+     importedAt: new Date().toISOString(), bindingVersion: 1, invalidatedBy: null
+   };
  }
- await kvs.set(prefix+String(9999999999999-at).padStart(13,'0')+':'+hash(token),value);
+ const key = prefix+String(9999999999999-at).padStart(13,'0')+':'+hash(token);
+ if (!value.evidenceBinding) {
+   await kvs.set(key, value);
+ } else {
+   try { await kvs.set(key, value, {keyPolicy:'FAIL_IF_EXISTS'}); }
+   catch (error) { if (!await kvs.get(key)) throw error; }
+ }
  return {saved:true};
 }
 

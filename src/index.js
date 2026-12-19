@@ -1,3 +1,4 @@
+import { storeDeployProvenance } from './backend/deploy-provenance.js';
 import {criterionNoticeKind,requestEvidenceNotice} from './backend/evidence-notices.js';
 import {editSnapshot} from './backend/edit-catalog.js';
 import {readTaskEvidence} from './backend/workflow-evidence.js';
@@ -5,7 +6,7 @@ import {reviewUpdate,notifyReviewedChanges,reviewProjectUpdates,notifyProjectIss
 import { answerFeature } from './navigation/feature-answer.js';
 import { chat } from '@forge/llm';
 import { releaseBrief } from './release/brief.js';
-import api, { route } from '@forge/api';
+import api, { getAppContext, route } from '@forge/api';
 import { guardedOperations } from './backend/request-context.js';
 import { makeResolver } from '@forge/resolver';
 import { jiraCrm } from './crm/forge.js';
@@ -44,7 +45,7 @@ import { getGraphPullRequests } from './graph/forge.js';
 import { getBitbucketContext } from './bitbucket/forge.js';
 import {
   getReleasePolicy, saveReleasePolicy, checkReleaseConnection, saveGitHubCredential, saveGitHubAppConnection, saveReleaseTarget, hasReleasePolicy,
-  getReleaseReadiness, approveReleaseSnapshot, exportReleaseApprovals, issueReleasePassport
+  getReleaseReadiness, recordEvidenceReviewStart, approveReleaseSnapshot, exportReleaseApprovals, issueReleasePassport
 } from './release/forge.js';
 import { getArgoConnectionSetup, getReleaseOutcomes } from './release/outcomes-forge.js';
 import { readCloudReview, recordCloudReview } from './release/cloud-review-forge.js';
@@ -186,6 +187,11 @@ async function verifyConnectionIssue({context,payload}) {
 import {loadChecklist,readVerdicts} from './release/read-verdicts.js';
 import {getLinkedWarnings} from './bitbucket/linked-warnings.js';
 const operations = {
+  getDeployProvenance: async () => {
+    let deployment;
+    try { deployment = JSON.parse(process.env.CL_DEPLOY_PROVENANCE ?? 'null'); } catch {}
+    return storeDeployProvenance(kvs, getAppContext(), deployment);
+  },
   reviewUpdate, notifyReviewedChanges, reviewProjectUpdates, notifyProjectIssueUpdate,
   getTaskRelease: async request => readTaskEvidence(await scopedIssueRequest(request),operations,
     async context => kvs.get(await baselineKey(context))),
@@ -243,6 +249,7 @@ const operations = {
     const release = await getReleaseReadiness(request, loadWorkflow, loadChecklist);
     return releaseBrief(release, request.context.extension?.issue?.key, chat, process.env.CL_LLM_ENABLED === 'true');
   },
+  recordEvidenceReviewStart: request => recordEvidenceReviewStart(request, loadWorkflow),
   getReleaseReadiness: request => getReleaseReadiness(request, loadWorkflow, loadChecklist),
   approveReleaseSnapshot: request => approveReleaseSnapshot(request, loadWorkflow, loadChecklist),
   exportReleaseApprovals: request => exportReleaseApprovals(request, loadWorkflow),

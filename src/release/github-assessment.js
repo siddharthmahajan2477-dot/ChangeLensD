@@ -1,3 +1,4 @@
+import { evidenceDeadline } from './verdict.js';
 export function assessGitHubEvidence({ policy, target, issueKey, branch, run, jobs, pull, now }) {
   const githubUrl = 'https://github.com/' + policy.workspace + '/' + policy.repository;
   const result = (status, reason, extra = {}) => ({
@@ -45,7 +46,7 @@ export function assessGitHubEvidence({ policy, target, issueKey, branch, run, jo
   if (!Number.isFinite(now) || !Number.isFinite(completedAt) || completedAt > now) {
     return result('unknown', 'The GitHub test step completion time could not be verified.', info);
   }
-  if (now - completedAt > policy.maxAgeHours * 3600000) return result('blocked', 'The GitHub test evidence has expired.', info);
+  if (now > evidenceDeadline(completedAt, policy.maxAgeHours)) return result('blocked', 'The GitHub test evidence has expired.', info);
   return result('ready', '', { ...info, completedAt: new Date(completedAt).toISOString(), counts: null,
     jobName: policy.githubJobName, testStep: policy.stepName });
 }

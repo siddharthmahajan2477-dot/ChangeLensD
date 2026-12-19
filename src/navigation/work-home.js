@@ -1,4 +1,6 @@
-import { incidentProofStatus, proofStatus } from '../release/proof-status.js';
+import { mountDemoSample } from './demo-sample.js';
+import { featuredStatus, featureStatusLabels } from '../config/feature-status.js';
+import { currentCriterion } from '../release/proof-status.js';
 import { setDisplayText, checkTitle } from './display-values.js';
 import { capabilityLimits } from './capability-limits.js';
 import {mountGitHubAppSetup} from './github-app-ui.js';
@@ -65,6 +67,13 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
   const nav = node('nav');
   nav.setAttribute('aria-label','Workspace destinations');
   const body = node('div');
+  function addFeatureStatus(control, name) {
+    const status = featuredStatus(name);
+    if (!status) return;
+    const chip = node('small', featureStatusLabels[status]);
+    chip.className = 'cl-feature-status ' + status;
+    control.append(chip);
+  }
   const areas = node('nav');
   areas.className = 'cl-home-areas';
   areas.setAttribute('aria-label', 'ChangeLens home');
@@ -75,7 +84,32 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
   reports.append(node('summary', 'Workspace reports'), reportAnchor);
   mountReports(reportAnchor);
   const limits = button('What ChangeLens can and cannot do', () => chooseArea('limits'));
-  home.append(areas, limits, nav, body, reports);
+  const provenance = invoke('getDeployProvenance').catch(() => null);
+  const guide = node('details');
+  guide.className = 'cl-quickstart';
+  const start = node('summary', 'Start here');
+  const steps = node('ol');
+  const sampleStep = node('li');
+  mountDemoSample(document, sampleStep);
+  steps.append(sampleStep);
+  const stepStatus = node('p');
+  stepStatus.setAttribute('role', 'status');
+  for (const [label, run] of [
+    ['Pick a Jira issue', () => {
+      destination = 'Today';
+      chooseArea('workspace');
+      body.querySelector('select, h2')?.scrollIntoView({block: 'nearest'});
+    }],
+    ['Save release target', () => openIssueFeature('Release Readiness Dashboard', stepStatus)],
+    ['Load release readiness', () => openIssueFeature('Release Readiness Dashboard', stepStatus)],
+    ['Approve', () => openIssueFeature('Release Approval Snapshots', stepStatus)]
+  ]) {
+    const step = node('li');
+    step.append(button(label, run));
+    steps.append(step);
+  }
+  guide.append(start, steps, stepStatus);
+  home.append(guide, areas, limits, nav, body, reports);
   hero.after(home);
   let taskMode = false, mine = false;
   let taskPages = [null];
@@ -105,7 +139,15 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
       heading.tabIndex = -1;
       const list = node('ul');
       list.append(...capabilityLimits.map(line => node('li', line)));
-      body.replaceChildren(heading, list, button('Back to Workspace', () => chooseArea('workspace')));
+      const diagnostics = node('details');
+      diagnostics.append(node('summary', 'Deployment diagnostics'));
+      body.replaceChildren(heading, list, diagnostics, button('Back to Workspace', () => chooseArea('workspace')));
+      void provenance.then(record => {
+        diagnostics.append(node('p', record ? 'Version ' + record.version + ' · ' + record.environment :
+          'Deployment provenance unavailable.'));
+        if (record) diagnostics.append(node('p', record.deployedAt ?
+          'Deployed ' + record.deployedAt : 'Deployment timestamp unavailable.'));
+      });
       heading.focus();
       return;
     }
@@ -162,6 +204,7 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
   ]) {
     const control = button('', () => chooseArea(id));
     control.append(node('strong', title), node('span', description));
+    addFeatureStatus(control, title);
     areaButtons.set(id, control);
     areas.append(control);
   }
@@ -242,10 +285,7 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
             invoke('lookupReportedIssue', { issueKey: selected }).then(result => result.issue)).catch(() => null)
         ]);
         if (version !== generation || request !== id) return;
-        const data = { ...received, criteria:received.criteria.map(criterion =>
-          criterion.verdict === proofStatus.verified && incidentProofStatus([criterion], received.maxAgeHours) !== proofStatus.verified
-            ? { ...criterion, verdict:proofStatus.unavailable, reason:'Stored proof is outside the current evidence window or its timestamp is unavailable.' }
-            : criterion) };
+        const data = { ...received, criteria:received.criteria.map(criterion => currentCriterion(criterion, received.maxAgeHours)) };
         const issue = context?.key === data.issueKey ? context : null;
         if (surface === 'issue') selected = data.issueKey;
         proof.replaceChildren(node('h3', [data.issueKey, issue?.summary].filter(Boolean).join(' · ')));
@@ -830,6 +870,7 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
   }
   for(const place of ['Today','Changes','Releases','Customers','Connections','Automation']){
     const tab=button(place,()=>choose(place));
+    addFeatureStatus(tab, place);
     if(place==='Customers')tab.hidden=true;
     tabs.set(place,tab);nav.append(tab);
   }

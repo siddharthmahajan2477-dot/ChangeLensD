@@ -1,4 +1,4 @@
-import { incidentProofStatus, proofStatus } from '../release/proof-status.js';
+import { currentCriterion } from '../release/proof-status.js';
 import { checkTitle, readableTimes } from './display-values.js';
 import { pdfReport, reportButtons } from './report-download.js';
 import { projectBrief } from './work-brief.js';
@@ -156,10 +156,7 @@ export function mountChangeStatusSummary(anchor, invoke, openReports, openFeatur
       invoke('rehearsal', { feature: 'Replay a resolved incident', action: 'read' })
     ]);
     const [issue, storedProof, timeline, history] = calls.map(call => call.status === 'fulfilled' ? call.value : null);
-    const proof = storedProof && { ...storedProof, criteria:storedProof.criteria?.map(row =>
-      row.verdict === proofStatus.verified && incidentProofStatus([row], storedProof.maxAgeHours) !== proofStatus.verified
-        ? { ...row, verdict:proofStatus.unavailable, reason:'Stored proof is outside the current evidence window or its timestamp is unavailable.' }
-        : row) };
+    const proof = storedProof && { ...storedProof, criteria:storedProof.criteria?.map(row => currentCriterion(row, storedProof.maxAgeHours)) };
     if (!issue?.key || (proof?.issueKey && proof.issueKey !== issue.key)) throw new Error('Issue unavailable.');
     const checkedAt = new Date();
     const lines = reportText(issue, proof, timeline, history);

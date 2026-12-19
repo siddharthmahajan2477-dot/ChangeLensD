@@ -1,5 +1,6 @@
-import { featureStatus } from '../config/feature-status.js';
-import { incidentProofStatus, proofStatus } from '../release/proof-status.js';
+import { featureStatus, featuredStatus, featureStatusLabels } from '../config/feature-status.js';
+import { incidentProofLabel } from '../release/proof-status.js';
+import { checkTitle } from './display-values.js';
 import { mountDemoSample } from './demo-sample.js';
 import { mountConnectionStatus } from './connection-status.js';
 import { categories, featureCount, filterCatalog, panelGroups, searchWords, suggestCatalogQuery } from './catalog.js';
@@ -498,6 +499,8 @@ export function mountFeatureWorkspace({ main, surface, otherSurface, getContext,
       if (term) resultLabel.append(element('mark', segment.slice(0,term.length)), document.createTextNode(segment.slice(term.length)));
       else if (segment) resultLabel.append(document.createTextNode(segment));
     }
+    const status = !detail && featuredStatus(feature.name);
+    if (status) resultLabel.append(element('small', featureStatusLabels[status], 'cl-feature-status ' + status));
     link.append(resultLabel, element('span', location, 'workspace-location'));
     row.append(link);
     if (!detail) {
@@ -662,14 +665,12 @@ export function mountFeatureWorkspace({ main, surface, otherSurface, getContext,
   };
   if (invoke && surface === 'issue') {
     main.addEventListener('changelens:open-checklist', () => openHomeFeature('Saved Review Checklists'));
-    const badgeText = state => 'Proof ' + state.toLowerCase() +
-      (state === proofStatus.verified ? ' — known-bad failed · candidate passed' : '');
-    const proofBadge = action(badgeText(proofStatus.unavailable),
+    const proofBadge = action(incidentProofLabel(undefined, undefined, checkTitle),
       () => openHomeFeature('Replay a resolved incident'), 'workspace-secondary cl-proof-badge');
     proofBadge.setAttribute('aria-live', 'polite');
     hero.append(proofBadge);
     void invoke('getChangeSummaryCriteria').then(data => {
-      proofBadge.textContent = badgeText(incidentProofStatus(data?.criteria, data?.maxAgeHours));
+      proofBadge.textContent = incidentProofLabel(data?.criteria, data?.maxAgeHours, checkTitle);
     }).catch(() => {});
   }
   if (invoke) workHome = mountWorkHome({

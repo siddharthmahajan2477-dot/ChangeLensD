@@ -1,3 +1,4 @@
+import { evidenceDeadline } from './verdict.js';
 import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 
 const wire = /^[A-Za-z0-9_-]+$/;
@@ -58,7 +59,7 @@ export function sameSubject(left, right) {
 export function validateBuild(statement, context, maxAgeHours, now = Date.now()) {
   const subject = validateSubject(statement.subject);
   if (statement.kind !== 'build' || !sameSubject(subject, context) || !safeTime(statement.at) ||
-      Date.parse(statement.at) > now + 60000 || now - Date.parse(statement.at) > maxAgeHours * 3600000) {
+      Date.parse(statement.at) > now + 60000 || now > evidenceDeadline(Date.parse(statement.at), maxAgeHours)) {
     throw new Error('Build attestation does not match the current release or has expired.');
   }
   return { subject, builtAt: statement.at };
