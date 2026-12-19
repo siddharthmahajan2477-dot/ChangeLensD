@@ -1,3 +1,4 @@
+import { setDisplayText } from './display-values.js';
 import {mountReporterEmail} from './reporter-email-ui.js';
 import {openPublicUrl,publicUrl} from './dom-utils.js';
 import {rehearsals,followupName} from '../release/rehearsals.js';
@@ -32,7 +33,7 @@ export function deployedBuild(release,outcomes,environment) {
  const rows=outcomes.rows.filter(r=>r.kind==='deployment'&&r.subject?.environment===environment);
  return rows.map(r=>[r.at,r.state,r.subject.artifact,expected??'No current approved artifact',r.state==='rolled-back'?'Rollback recorded':!expected?'Unknown':expected===r.subject.artifact?'Match':'Mismatch',r.runUrl||'Source URL unavailable']);
 }
-function node(tag,value){const e=document.createElement(tag);if(value!=null)e.textContent=value;return e;}
+function node(tag,value){const e=document.createElement(tag);if(value!=null)setDisplayText(e,value);return e;}
 export function mountReviewTool(container,name,{surface,invoke,otherSurface,openFeature}){
  const experiment=Object.hasOwn(rehearsals,name)||name===followupName;
  const required=experiment?'issue':name==='Forge LLM release brief'?'issue':reviewTools[name];if(!required)return false;

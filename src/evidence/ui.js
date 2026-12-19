@@ -1,3 +1,4 @@
+import { setDisplayText, checkTitle } from '../navigation/display-values.js';
 import {openPublicUrl,publicUrl} from '../navigation/dom-utils.js';
 import {invoke} from '../navigation/request-client.js';
 import { router, view, NavigationTarget } from '@forge/bridge';
@@ -105,7 +106,7 @@ async function refresh() {
     const result = await invoke('getEvidenceReports');
     for (const report of result.reports) {
       const item = document.createElement('li'); const author = document.createElement('strong'); const body = document.createElement('pre');
-      author.textContent = `${report.author} · ${report.created || 'time unavailable'}${report.updated && report.updated !== report.created ? ' · edited' : ''}`;
+      setDisplayText(author, `${report.author} · ${report.created || 'time unavailable'}${report.updated && report.updated !== report.created ? ' · edited' : ''}`);
       body.textContent = report.text; item.append(author, body); list.append(item);
     }
     const truncated = result.total !== null && result.total > result.scanned;
@@ -153,7 +154,10 @@ function addCheck(initialName = '', initialStatus = '', initialReference = '', i
   if (checks.children.length >= 20) return;
   const row = document.createElement('div'); row.className = 'check-row';
   const nameLabel = document.createElement('label'); nameLabel.textContent = 'Check name';
-  const name = document.createElement('input'); name.name = 'name'; name.value = initialName; name.required = true; name.maxLength = 200; nameLabel.append(name);
+  const name = document.createElement('input'); name.name = 'name'; name.value = checkTitle(initialName); name.required = true;
+  name.dataset.templatePrefix = initialName.slice(0, initialName.length - name.value.length);
+  name.maxLength = 200 - name.dataset.templatePrefix.length;
+  nameLabel.append(name);
   const statusLabel = document.createElement('label'); statusLabel.textContent = 'Result';
   const status = document.createElement('select'); status.name = 'status'; status.required = true;
   for (const [value, label] of [['', 'Choose result'], ['pass', 'Passed'], ['fail', 'Failed'], ['pending', 'Pending'], ['unknown', 'Unknown']]) status.add(new Option(label, value));
@@ -185,7 +189,7 @@ async function loadChecklistState() {
       checklistForm.elements.targetEnvironment.value = result.target?.environment ?? '';
       for (const item of result.checks) addCheck(item.name, item.status, item.reference, item.revision, item.environment);
       checklistBase = result.commentId;
-      message.textContent = `Loaded snapshot by ${result.author} (${result.created || 'time unknown'}). ${result.edited ? 'This Jira comment was edited. ' : ''}Data is team-reported, not independently verified.`;
+      setDisplayText(message, `Loaded snapshot by ${result.author} (${result.created || 'time unknown'}). ${result.edited ? 'This Jira comment was edited. ' : ''}Data is team-reported, not independently verified.`);
       setChecklistEnabled(true);
     } else if (result.status === 'none') {
       checklistForm.elements.targetRevision.value = '';
@@ -204,7 +208,10 @@ function currentChecklistDraft() {
     base: checklistBase,
     target: { revision: checklistForm.elements.targetRevision.value, environment: checklistForm.elements.targetEnvironment.value },
     rows: [...checks.children].map(row => Object.fromEntries(['name','status','reference','revision','environment']
-      .map(name => [name,row.querySelector('[name="' + name + '"]').value])))
+      .map(name => {
+        const field = row.querySelector('[name="' + name + '"]');
+        return [name, name === 'name' ? (field.dataset.templatePrefix ?? '') + field.value : field.value];
+      })))
   };
 }
 const checklistDraft = mountWorkspaceDraft(checklistForm, {
@@ -232,7 +239,7 @@ async function submitReview(payload, button, output, onSuccess) {
     const result = await invoke('saveReview', payload);
     if (result.status === 'saved') {
       const labels = { ready: 'All checks passed with evidence.', blocked: 'Blocked: failed, pending, or stale evidence.', unknown: 'Unknown: some results, evidence, or test context are missing.' };
-      const reasons = (result.evidenceIssues ?? []).map(({ name, code }) => `${name}: ${code === 'evidence-stale' ? 'target mismatch' : 'test context missing'}`);
+      const reasons = (result.evidenceIssues ?? []).map(({ name, code }) => `${checkTitle(name)}: ${code === 'evidence-stale' ? 'target mismatch' : 'test context missing'}`);
       output.textContent = [labels[result.outcome], ...reasons, 'Saved as a Jira comment.'].filter(Boolean).join(' ');
       button.disabled = false;
       appendCommentLink(output, result.commentId);
@@ -247,9 +254,7 @@ checklistForm.addEventListener('submit', async (event) => {
   const button = document.querySelector('#save-checklist'); const output = document.querySelector('#checklist-message');
   if (!checklistReady || button.disabled || !checklistForm.reportValidity()) return;
   if (!checks.children.length) { output.textContent = 'Add at least one check.'; return; }
-  const values = [...checks.children].map(row => Object.fromEntries(
-    ['name', 'status', 'reference', 'revision', 'environment'].map(name => [name, row.querySelector(`[name="${name}"]`).value])
-  ));
+  const { rows:values } = currentChecklistDraft();
   const target = { revision: checklistForm.elements.targetRevision.value, environment: checklistForm.elements.targetEnvironment.value };
   await submitReview({ kind: 'checklist', checks: values, target, baseCommentId: checklistBase }, button, output, (result) => { checklistBase = result.commentId; checklistDraft.clear(); });
 });
@@ -369,7 +374,7 @@ async function refreshTimeline() {
     const page = await invoke('getIssueTimeline');
     for (const event of [...page.events].reverse()) {
       const row = document.createElement('li'); const header = document.createElement('strong');
-      header.textContent = `${event.author} · ${event.created || 'time unavailable'}`; row.append(header);
+      setDisplayText(header, `${event.author} · ${event.created || 'time unavailable'}`); row.append(header);
       for (const change of event.changes) { const detail = document.createElement('p'); detail.textContent = `${change.field}: ${change.before ?? 'not provided'} → ${change.after ?? 'not provided'}`; row.append(detail); }
       list.append(row);
     }
@@ -412,7 +417,7 @@ async function refreshAttachments() {
   try {
     const result = await invoke('getEvidenceAttachments');
     if (!result.available) { message.textContent = 'Jira did not provide attachment data; availability is unknown.'; return; }
-    for (const item of result.items) { const row = document.createElement('li'); row.textContent = `${item.name} · ${item.size === null ? 'size unavailable' : `${item.size} bytes`} · ${item.author} · ${item.created || 'time unavailable'}`; list.append(row); }
+    for (const item of result.items) { const row = document.createElement('li'); setDisplayText(row, `${item.name} · ${item.size === null ? 'size unavailable' : `${item.size} bytes`} · ${item.author} · ${item.created || 'time unavailable'}`); list.append(row); }
     message.textContent = `${result.items.length} attachment(s) returned by Jira.`;
   } catch (error) { message.textContent = `Could not load attachments: ${error.message || 'Check Jira access.'}`; }
   finally { button.disabled = false; }
@@ -435,7 +440,7 @@ discoverButton.addEventListener('click', async () => {
     for (const edge of result.edges) { const row = document.createElement('li'); row.textContent = `${edge.from} — ${edge.relationship || 'relationship unavailable'} → ${edge.to} (${edge.source})`; list.append(row); }
     const unavailable = result.nodes.filter((node) => node.status === 'unavailable');
     for (const node of unavailable) { const row = document.createElement('li'); row.textContent = `${node.key}: unavailable to this user`; list.append(row); }
-    output.textContent = `${result.edges.length} relationships; coverage partial (${result.scope.reasons.join(', ')}). Checked ${result.checkedAt}. Not a complete dependency graph.`;
+    setDisplayText(output, `${result.edges.length} relationships; coverage partial (${result.scope.reasons.join(', ')}). Checked ${result.checkedAt}. Not a complete dependency graph.`);
   } catch (error) { output.textContent = `Could not discover Jira links: ${error.message || 'Check Jira access.'}`; }
   finally { discoverButton.disabled = false; }
 });

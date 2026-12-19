@@ -16,7 +16,7 @@ export function tasksForIssue(data,release) {
   for (const criterion of data.criteria) {
     tasks.push({
       title: criterion.name + ' · Record test reference',
-      complete: linkedStates.has(criterion.verdict),
+      complete: linkedStates.has(criterion.verdict) || (criterion.verdict === 'Unavailable' && Boolean(criterion.proofAt)),
       feature: 'Saved Review Checklists',
       detail: criterion.verdict
     }, {

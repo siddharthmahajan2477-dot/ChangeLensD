@@ -1,10 +1,11 @@
+import { setDisplayText } from './navigation/display-values.js';
 import {reportButtons} from './navigation/report-download.js';
 import {reportPresentation} from './navigation/report-presentation.js';
 import { inlineConfirmation } from './navigation/confirmation.js';
 
 function element(tag, text) {
   const node = document.createElement(tag);
-  if (text !== undefined) node.textContent = text;
+  if (text !== undefined) setDisplayText(node,text);
   return node;
 }
 function field(parent, label, type = 'input') {
@@ -190,13 +191,13 @@ export function mountProjectWorkflow(anchor, invoke, router) {
       issueButton(item, key, router);
       report.results.append(item);
     }
-    report.status.textContent = `${current.complete ? 'Visible search results loaded.' : 'Partial report. More Jira issues may exist.'}${baseline ? ` Baseline: ${new Date(baseline.at).toLocaleString()}.` : ''}`;
+    setDisplayText(report.status, `${current.complete ? 'Visible search results loaded.' : 'Partial report. More Jira issues may exist.'}${baseline ? ` Baseline: ${baseline.at}.` : ''}`);
   }));
   button(report.section, 'Capture and save a baseline', event => run(event, report.status, async () => {
     const reportData = await invoke('getProjectReport', {
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', saveBaseline: true
     });
-    report.status.textContent = `Baseline saved for your account at ${new Date(reportData.baseline.at).toLocaleString()}. Load the report to compare observed counts.`;
+    setDisplayText(report.status, `Baseline saved for your account at ${reportData.baseline.at}. Load the report to compare observed counts.`);
   }));
   button(report.section, 'Show export', () => {
     if (!current) { report.status.textContent = 'Load the report first.'; return; }

@@ -1,8 +1,9 @@
+import { setDisplayText, checkTitle, readableTimes } from './display-values.js';
 import { incidentProofStatus, proofStatus } from '../release/proof-status.js';
 import { criterionReceipt } from '../release/criterion-receipt.js';
 import {rehearsals,followupName} from '../release/rehearsals.js';
 export function mountRehearsal(host,name,invoke,openFeature){
- const el=(t,text)=>{const n=document.createElement(t);if(text)n.textContent=text;return n;};
+ const el=(t,text)=>{const n=document.createElement(t);if(text)setDisplayText(n,text);return n;};
  const status=el('p');status.setAttribute('role','status');
  const output=el('div'),form=el('form'),refresh=el('button','Refresh records');
  refresh.type='button';host.append(form,status,refresh,output);
@@ -47,7 +48,7 @@ export function mountRehearsal(host,name,invoke,openFeature){
        const receipt = criterionReceipt({...check, id:String(index + 1)}, checklist, release, history, { includeProof: true });
        const card = el('article');
        const state = incidentProofStatus([receipt], release.maxAgeHours);
-       card.append(el('h4', check.name), el('strong', state));
+       card.append(el('h4', checkTitle(check.name)), el('strong', state));
        card.append(el('p', state === proofStatus.verified
          ? 'This test failed on the bug, passed on the fix, and passed on the candidate.'
          : receipt.proof && state === proofStatus.unavailable
@@ -123,7 +124,7 @@ export function mountRehearsal(host,name,invoke,openFeature){
      if (incident) paintCriteria(checklist, release, r);
      if(customer){
        account.replaceChildren(...r.accounts.map(a=>new Option(a.name,a.id)));
-       deployment.replaceChildren(...r.deployments.map(d=>new Option(d.at+' · '+d.artifact,d.id)));
+       deployment.replaceChildren(...r.deployments.map(d=>new Option(readableTimes(d.at,true)+' · '+d.artifact,d.id)));
        if(!r.accounts.length)output.append(el('p','Link a CRM account to this issue.'));
        if(!r.deployments.length)output.append(el('p','No verified active deployment recorded.'));
        if(!r.replies.length)output.append(el('p','No customer-reported outcome recorded.'));

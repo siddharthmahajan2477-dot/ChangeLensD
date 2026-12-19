@@ -68,5 +68,5 @@ export const featureStatus = Object.freeze({
   "Shared feature sticky notes": "beta",
   "Customer promise follow-up and outcome": "beta",
   "Optional CRM": "beta",
-  "sample-workspace": "internal"
+  "sample-workspace": "beta"
 });

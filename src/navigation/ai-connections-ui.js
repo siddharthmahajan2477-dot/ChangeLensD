@@ -1,3 +1,4 @@
+import { setDisplayText } from './display-values.js';
 import { aiActivitySeries, aiReportSnapshot } from './ai-activity.js';
 import { drawChart } from './daily-changes.js';
 import { reportButtons } from './report-download.js';
@@ -5,7 +6,7 @@ import { reportPresentation } from './report-presentation.js';
 
 function node(tag,text) {
   const element=document.createElement(tag);
-  if(text!==undefined)element.textContent=text;
+  if(text!==undefined)setDisplayText(element,text);
   return element;
 }
 function button(text,fn) {
@@ -111,7 +112,7 @@ export function mountAiConnections(host,invoke,{issueKey,hasIssue,active,chooseI
       if(!data.rows.length) results.append(node('p','No MCP comment drafts recorded for this issue.'));
       for(const entry of data.rows) {
         const content=node('div');
-        const heading=(entry.source||'AI')+' · '+entry.status+' · '+new Date(entry.updatedAt).toLocaleString();
+        const heading=(entry.source||'AI')+' · '+entry.status+' · '+entry.updatedAt;
         if(entry.draft && entry.status==='awaiting approval') {
           const draft=node('pre',entry.draft);
           draft.className='cl-ai-draft';

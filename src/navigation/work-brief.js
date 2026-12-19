@@ -1,3 +1,4 @@
+import { checkTitle } from './display-values.js';
 import {validateChecklist} from '../evidence/readiness.js';
 
 export function projectBrief(report) {
@@ -26,6 +27,6 @@ export function issueBrief(issue, snapshot){
   const reason=check?.result.reasons[0];
   const item=check?.checks.find(c=>c.id===reason?.checkId);
   if(issue.done===true)return {progress,coverage,next:'Issue complete. Review its recorded outcome.',key:issue.key};
-  const next=item?'Review '+item.name:check?.result.status==='ready'?'Review release readiness.':'Inspect the checklist and its evidence.';
+  const next=item?'Review '+checkTitle(item.name):check?.result.status==='ready'?'Review release readiness.':'Inspect the checklist and its evidence.';
   return {progress,coverage,next,feature:check?.result.status==='ready'?'Release Readiness Dashboard':'Saved Review Checklists'};
 }

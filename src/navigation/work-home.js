@@ -1,3 +1,5 @@
+import { incidentProofStatus, proofStatus } from '../release/proof-status.js';
+import { setDisplayText, checkTitle } from './display-values.js';
 import { capabilityLimits } from './capability-limits.js';
 import {mountGitHubAppSetup} from './github-app-ui.js';
 import {approvePactOrigin} from './cloud-egress.js';
@@ -18,7 +20,7 @@ import { reportPresentation } from './report-presentation.js';
 
 function node(tag, text) {
   const item = document.createElement(tag);
-  if (text) item.textContent = text;
+  if (text) setDisplayText(item,text);
   return item;
 }
 function button(text, click) {
@@ -234,12 +236,16 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
       const id = ++request;
       proof.replaceChildren(node('p','Loading criteria…'));
       try {
-        const [data, context] = await Promise.all([
+        const [received, context] = await Promise.all([
           invoke('getTodayCriteria', selected && surface === 'project' ? {issueKey:selected} : {}),
           (surface === 'issue' ? invoke('getIssueContext') :
             invoke('lookupReportedIssue', { issueKey: selected }).then(result => result.issue)).catch(() => null)
         ]);
         if (version !== generation || request !== id) return;
+        const data = { ...received, criteria:received.criteria.map(criterion =>
+          criterion.verdict === proofStatus.verified && incidentProofStatus([criterion], received.maxAgeHours) !== proofStatus.verified
+            ? { ...criterion, verdict:proofStatus.unavailable, reason:'Stored proof is outside the current evidence window or its timestamp is unavailable.' }
+            : criterion) };
         const issue = context?.key === data.issueKey ? context : null;
         if (surface === 'issue') selected = data.issueKey;
         proof.replaceChildren(node('h3', [data.issueKey, issue?.summary].filter(Boolean).join(' · ')));
@@ -257,14 +263,11 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
           const pending=tasks.find(task=>!task.complete);
           const openTask=task=>surface==='project' && mapFeatures.get(task.feature)?.project &&
             !mapFeatures.get(task.feature)?.issue ? openFeature(task.feature) : route(task.feature);
-          if(pending) nextAction(proof,'Review blocked check',pending.title,()=>openTask(pending));
+          if(pending) nextAction(proof,'Review blocked check',checkTitle(pending.title),()=>openTask(pending));
           for (const task of tasks) {
             const row = node('article');
-            const label = node('label');
-            const check = node('input');
-            check.type='checkbox'; check.disabled=true; check.checked=task.complete;
-            label.append(check,' '+task.title);
-            row.append(label,node('p',task.detail),button('Open task',()=>surface==='project' && mapFeatures.get(task.feature)?.project && !mapFeatures.get(task.feature)?.issue ? openFeature(task.feature) : route(task.feature)));
+            row.append(node('strong', checkTitle(task.title)),
+              node('p', (task.complete ? 'Complete' : 'Incomplete') + ' · ' + task.detail),button('Open task',()=>surface==='project' && mapFeatures.get(task.feature)?.project && !mapFeatures.get(task.feature)?.issue ? openFeature(task.feature) : route(task.feature)));
             proof.append(row);
           }
           const label=node('label','Open workflow ');
@@ -295,7 +298,7 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
         const activity = node('details');
         activity.append(node('summary', 'Changes done'));
         const completed = data.criteria.filter(check => check.verdict === 'Verified');
-        for (const check of completed) activity.append(node('p', check.name + ' · Verified'));
+        for (const check of completed) activity.append(node('p', checkTitle(check.name) + ' · Verified'));
         if (!completed.length) activity.append(node('p', 'No verified criteria in this review.'));
         activity.append(button('Open Jira change history', () => route('Jira Change Timeline')));
         proof.append(activity);
@@ -306,7 +309,7 @@ export function mountWorkHome({hero, surface, invoke, openFeature, openIssue, mo
         const warningsPanels=[];
         for (const receipt of data.criteria) {
           const card = node('article');
-          card.append(node('h4',receipt.name),node('strong',receipt.verdict),node('p',receipt.reason));
+          card.append(node('h4',checkTitle(receipt.name)),node('strong',receipt.verdict),node('p',receipt.reason));
           const {nextAction:label,feature,warningSummary} = receipt;
           card.append(node('p',warningSummary==='unavailable'?'PR warning summary unavailable.':warningSummary.fileWarnings+' file warnings across '+warningSummary.checkedPRs+' checked PR(s).'+(warningSummary.incomplete?' Partial coverage.':'')));
           card.append(button(surface === 'issue' ? label : label + ' in Jira issue',()=>route(feature)));

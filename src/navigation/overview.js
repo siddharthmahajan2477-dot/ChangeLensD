@@ -1,6 +1,7 @@
+import { setDisplayText, checkTitle } from './display-values.js';
 function node(tag, text, className) {
   const item = document.createElement(tag);
-  if (text) item.textContent = text;
+  if (text) setDisplayText(item,text);
   if (className) item.className = className;
   return item;
 }
@@ -229,7 +230,7 @@ function journey(invoke, openFeature) {
     for (const event of rows) {
       const item = node('li', null, 'workspace-journey-row');
       item.dataset.category = event.part === 'evidence-checklist' ? 'evidence' : event.part;
-      item.append(node('strong', event.label), node('p', timeLabel(event.at)), button('Open ' + event.feature, () => openFeature(event.feature)));
+      item.append(node('strong', event.label), node('p', event.at), button('Open ' + event.feature, () => openFeature(event.feature)));
       if (event.source) {
         const source = node('details');
         source.append(node('summary', 'Preview source'), node('pre', event.source));
@@ -257,7 +258,7 @@ function journey(invoke, openFeature) {
       if (part === 'evidence') return data.reports.map(report => entry(label + ' · ' + report.author, report.created, report.text));
       if (part === 'evidence-checklist') {
         if (data.status !== 'found' && data.status !== 'none') unavailable.push(label);
-        return data.status === 'found' ? [entry(label + ' · ' + data.author, data.created, data.checks.map(check => `${check.name} · ${check.status}`).join('\n'))] : [];
+        return data.status === 'found' ? [entry(label + ' · ' + data.author, data.created, data.checks.map(check => `${checkTitle(check.name)} · ${check.status}`).join('\n'))] : [];
       }
       if (data.partial) unavailable.push('Additional deployment records');
       return data.rows.map(event => entry(event.kind.replaceAll('-', ' ') + ' · ' + (event.status || 'recorded'), event.at));
@@ -353,7 +354,7 @@ function releaseReview(invoke, openFeature, openSource) {
     for (const [label, data, feature] of stateRows) {
       row(grid.body, [button(label, () => openFeature(feature)), statusBadge(data?.status),
         data?.reason || data?.message || (data?.reasons ?? []).map(reason =>
-          typeof reason === 'string' ? reason : reason.code.replaceAll('-', ' ') + (reason.name ? ' · ' + reason.name : '')
+          typeof reason === 'string' ? reason : reason.code.replaceAll('-', ' ') + (reason.name ? ' · ' + checkTitle(reason.name) : '')
         ).join(' · ') || '—']);
     }
     const summary = node('p', 'Release state ');

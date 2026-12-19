@@ -1,3 +1,4 @@
+import { setDisplayText } from '../navigation/display-values.js';
 /** Mount in the existing issue panel; dependencies are Forge bridge invoke/router. */
 export function mountGraphPullRequests({ container, invoke, router }) {
   if (!container || typeof invoke !== 'function' || typeof router?.open !== 'function') throw new TypeError('UI container and Forge bridge are required.');
@@ -20,7 +21,7 @@ export function mountGraphPullRequests({ container, invoke, router }) {
           open.addEventListener('click', () => router.open(pr.url).catch(() => { message.textContent = 'Link was not opened.'; }));
           item.append(open);
         } else { const span = document.createElement('span'); span.textContent = title; item.append(span); }
-        const metadata = document.createElement('p'); metadata.textContent = `Status: ${pr.status || 'Unknown'} · Updated: ${pr.updatedAt || 'Unknown'}`; item.append(metadata); list.append(item);
+        const metadata = document.createElement('p'); setDisplayText(metadata, `Status: ${pr.status || 'Unknown'} · Updated: ${pr.updatedAt || 'Unknown'}`); item.append(metadata); list.append(item);
       }
       const limitations = [];
       if (result.hasMore) limitations.push('More results exist; only the first 25 are shown.');

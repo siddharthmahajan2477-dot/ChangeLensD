@@ -1,3 +1,4 @@
+import { setDisplayText, checkTitle } from '../navigation/display-values.js';
 import { reportButtons, reportLines } from '../navigation/report-download.js';
 import { incidentProofStatus, proofStatus } from './proof-status.js';
 import {reportPresentation} from '../navigation/report-presentation.js';
@@ -5,7 +6,7 @@ import { inlineConfirmation } from '../navigation/confirmation.js';
 
 function node(tag, text) {
   const element = document.createElement(tag);
-  if (text !== undefined) element.textContent = text;
+  if (text !== undefined) setDisplayText(element,text);
   return element;
 }
 function input(form, name, title, options = {}) {
@@ -239,7 +240,7 @@ export function mountReleaseReadiness(anchor, invoke, router, openChecklist) {
     last = null;
     approve.hidden = true;
     print.hidden = true;
-    status.textContent = `Approval recorded at ${new Date(result.at).toLocaleString()}.`;
+    setDisplayText(status, `Approval recorded at ${result.at}.`);
   }));
   approve.hidden = true;
   const confirmApproval = inlineConfirmation(approve);
@@ -265,7 +266,7 @@ export function mountReleaseReadiness(anchor, invoke, router, openChecklist) {
     passportText.hidden = false;
     passportText.value = result.passport;
     passportText.select();
-    status.textContent = `Passport expires ${new Date(result.expiresAt).toLocaleString()}. Give it to the deployment job for digest verification.`;
+    setDisplayText(status, `Passport expires ${result.expiresAt}. Give it to the deployment job for digest verification.`);
   }));
   issuePassport.hidden = true;
   panel.append(passportText);
@@ -358,7 +359,7 @@ export function mountReleaseReadiness(anchor, invoke, router, openChecklist) {
       if (openChecklist && view.checks.reasons.some(({ code }) => code === 'checklist-target-mismatch')) {
         button(resultPanel, 'Open saved review checklist', openChecklist);
       }
-      for (const { code, name } of view.checks.reasons) resultPanel.append(node('p', code.replaceAll('-', ' ') + (name ? `: ${name}` : '')));
+      for (const { code, name } of view.checks.reasons) resultPanel.append(node('p', code.replaceAll('-', ' ') + (name ? `: ${checkTitle(name)}` : '')));
     }
     if (view.consumers) {
       resultPanel.append(node('h3', 'Consumer readiness'), node('p', view.consumers.reason ?? view.consumers.status));
@@ -389,7 +390,7 @@ export function mountReleaseReadiness(anchor, invoke, router, openChecklist) {
     if (view.approvalStatus === 'superseded') resultPanel.append(node('p', 'A previous approval exists. Request a fresh review of the current release snapshot.'));
     if (view.approvalStatus === 'missing') resultPanel.append(node('p', 'No approval is recorded for this release snapshot.'));
     if (view.approvalStatus === 'unverifiable') resultPanel.append(node('p', 'Unable to verify approval. Check the approval record before proceeding.'));
-    if (view.approval) resultPanel.append(node('p', `Approved on ${new Date(view.approval.at).toLocaleString()}.`));
+    if (view.approval) resultPanel.append(node('p', `Approved on ${view.approval.at}.`));
     if (view.status === 'ready' && !view.approval && !view.canApprove) resultPanel.append(node('p', 'A configured approver other than the target author must approve this snapshot.'));
   }
   const outcomes = node('section');
@@ -403,7 +404,7 @@ export function mountReleaseReadiness(anchor, invoke, router, openChecklist) {
     for (const event of data.rows) {
       const row = node('section');
       row.append(node('h4', `${event.kind === 'deployment' ? 'Deployment' : 'Canary analysis'} · ${event.state}`),
-        node('p', `${new Date(event.at).toLocaleString()} · ${event.subject.environment} · ${event.subject.artifact}`),
+        node('p', `${event.at} · ${event.subject.environment} · ${event.subject.artifact}`),
         node('p', `Deployment ${event.deploymentId} · Approval ${event.approval.slice(0, 12)}`),
         node('p', `Release commit · ${event.subject.commit}`));
       if (event.controller) row.append(node('p', `Controller · ${event.controller}`));

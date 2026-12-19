@@ -1,3 +1,5 @@
+import { incidentProofStatus, proofStatus } from '../release/proof-status.js';
+import { checkTitle, readableTimes } from './display-values.js';
 import { pdfReport, reportButtons } from './report-download.js';
 import { projectBrief } from './work-brief.js';
 import { reportPresentation } from './report-presentation.js';
@@ -25,23 +27,23 @@ function reportText(issue, proof, timeline, history) {
     'Owner: ' + issue.assignee, 'Due date: ' + issue.dueDate,
     proof?.commit ? 'Release target: ' + proof.commit : '',
     '', 'Current evidence',
-    ...(proof?.criteria ?? []).map(check => [check.name, check.verdict, check.source].filter(Boolean).join(' · ')),
+    ...(proof?.criteria ?? []).map(check => [checkTitle(check.name), check.verdict, check.source].filter(Boolean).join(' · ')),
     '', 'What’s needed'
   ];
   if (proof?.status === 'found') {
     const pending = proof.criteria.filter(check => check.verdict !== 'Verified');
-    for (const check of pending) lines.push(check.name + ' · ' + check.verdict, check.reason);
+    for (const check of pending) lines.push(checkTitle(check.name) + ' · ' + check.verdict, check.reason);
     if (!pending.length) lines.push('No pending criteria in the current saved checklist.');
   } else {
     lines.push(proof?.status === 'none' ? 'Save an acceptance checklist.' : 'Review checklist availability before assessing this change.');
   }
   lines.push('', 'Changes done');
   for (const check of proof?.criteria ?? []) {
-    if (check.verdict === 'Verified') lines.push(check.name + ' · Verified');
+    if (check.verdict === 'Verified') lines.push(checkTitle(check.name) + ' · Verified');
   }
   for (const run of history?.rows ?? []) {
     const commit = run.steps?.find(step => step.stage === 'candidate')?.commits?.join(' / ');
-    lines.push([run.result, run.at, commit, run.source].filter(Boolean).join(' · '));
+    lines.push([run.result, readableTimes(run.at ?? '',true), commit, run.source].filter(Boolean).join(' · '));
   }
   if (!history) lines.push('Signed run history unavailable.');
   else if (history.partial) lines.push('Showing recent signed runs. Older runs may exist.');
@@ -78,7 +80,7 @@ function assistantReview(issue, proof) {
     ...criteria.filter(check => check.verdict === 'Verified')
   ];
   for (const check of findings.slice(0, 4)) {
-    rows.push(check.name.slice(0, 110) + ' · ' + check.verdict);
+    rows.push(checkTitle(check.name).slice(0, 110) + ' · ' + check.verdict);
     if (check.reason) rows.push(check.reason.slice(0, 160));
     if (check.source) rows.push(check.source);
   }
@@ -153,14 +155,18 @@ export function mountChangeStatusSummary(anchor, invoke, openReports, openFeatur
       invoke('getIssueTimeline'),
       invoke('rehearsal', { feature: 'Replay a resolved incident', action: 'read' })
     ]);
-    const [issue, proof, timeline, history] = calls.map(call => call.status === 'fulfilled' ? call.value : null);
+    const [issue, storedProof, timeline, history] = calls.map(call => call.status === 'fulfilled' ? call.value : null);
+    const proof = storedProof && { ...storedProof, criteria:storedProof.criteria?.map(row =>
+      row.verdict === proofStatus.verified && incidentProofStatus([row], storedProof.maxAgeHours) !== proofStatus.verified
+        ? { ...row, verdict:proofStatus.unavailable, reason:'Stored proof is outside the current evidence window or its timestamp is unavailable.' }
+        : row) };
     if (!issue?.key || (proof?.issueKey && proof.issueKey !== issue.key)) throw new Error('Issue unavailable.');
     const checkedAt = new Date();
     const lines = reportText(issue, proof, timeline, history);
     const review = assistantReview(issue, proof);
     const text = JSON.stringify([lines, review]);
     if (forceRender || text !== snapshot?.text || issue.key !== snapshot?.key) {
-      lines.splice(2, 0, 'Evidence checked at ' + checkedAt.toISOString());
+      lines.splice(2, 0, 'Evidence checked at ' + readableTimes(checkedAt.toISOString(),true));
       const pages = [];
       const pdf = await pdfReport(lines, (canvas, pageText) => {
         const page = document.createElement('canvas');

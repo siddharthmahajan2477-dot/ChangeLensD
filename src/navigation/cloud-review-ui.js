@@ -1,3 +1,4 @@
+import { setDisplayText } from './display-values.js';
 import { proofStatus } from '../release/proof-status.js';
 import { passportComparison } from '../release/cloud-verification.js';
 import { cloudReviewAction } from './home-next-action.js';
@@ -9,7 +10,7 @@ import { reportPresentation } from './report-presentation.js';
 
 function element(tag, text) {
   const el = document.createElement(tag);
-  if (text) el.textContent = text;
+  if (text) setDisplayText(el,text);
   return el;
 }
 

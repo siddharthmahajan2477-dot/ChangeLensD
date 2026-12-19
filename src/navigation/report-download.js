@@ -1,3 +1,4 @@
+import { readableTimes } from './display-values.js';
 import {Document, Packer, Paragraph} from 'docx';
 import {PDFDocument} from 'pdf-lib';
 import { reportPrivateField } from './report-presentation.js';
@@ -12,7 +13,7 @@ export function reportLines(title, snapshot) {
         visit(Array.isArray(value) ? 'Item ' + (Number(key) + 1) : key, child);
       }
     } else {
-      lines.push(label + ': ' + (value == null ? 'Unavailable' : String(value)));
+      lines.push(label + ': ' + (value == null ? 'Unavailable' : readableTimes(value,true)));
     }
   }
   for (const [key, value] of Object.entries(snapshot)) if (!reportPrivateField(key)) visit(key, value);
